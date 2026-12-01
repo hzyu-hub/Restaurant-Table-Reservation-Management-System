@@ -117,6 +117,38 @@ select:focus-visible {
   box-shadow: 0 0 0 3px rgb(154 52 18 / 14%);
 }
 
+.password-field {
+  position: relative;
+}
+
+.password-field input {
+  display: block;
+  padding-inline-end: calc(44px + 0.7rem);
+}
+
+.password-field__toggle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.password-field__toggle:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.password-field__toggle:focus-visible {
+  outline-offset: -4px;
+}
+
 /* ---------- slots ---------- */
 
 .availability {
