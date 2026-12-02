@@ -555,15 +555,14 @@ select:focus-visible {
 
 
 /* Account layout uses the existing warm neutrals, rust accent and form controls. */
-.auth-page { align-items: center; }
-.auth-page--sign-in {
+.auth-page {
+  align-items: center;
   min-height: 100dvh;
   background: radial-gradient(ellipse at center, rgb(47 32 21 / 10%), rgb(47 32 21 / 32%)),
     url('./assets/canteen-background.webp') center / cover no-repeat var(--canvas);
 }
-.auth-card { width: min(28rem, 100%); }
-
-.auth-page--sign-in .auth-card {
+.auth-card {
+  width: min(28rem, 100%);
   background: #f8efe3;
   border-color: rgb(255 248 237 / 60%);
   border-radius: 16px;
@@ -571,15 +570,15 @@ select:focus-visible {
 }
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .auth-page--sign-in .auth-card {
+  .auth-page .auth-card {
     --ink-soft: #332922;
     background: rgb(255 248 237 / 62%);
     -webkit-backdrop-filter: blur(4px);
     backdrop-filter: blur(4px);
   }
 
-  .auth-page--sign-in .auth-brand,
-  .auth-page--sign-in .auth-switch .text-button {
+  .auth-page .auth-brand,
+  .auth-page .auth-switch .text-button {
     color: #52220e;
   }
 }
@@ -686,7 +685,7 @@ select:focus-visible {
   }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .auth-page--sign-in .auth-card,
+  .auth-page .auth-card,
   .account-app .topbar,
   .account-app .sidebar,
   .account-app .account-content .card {
