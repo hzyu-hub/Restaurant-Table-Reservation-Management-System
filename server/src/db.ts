@@ -32,8 +32,7 @@ export async function connectToDatabase(uri: string): Promise<void> {
     autoIndex: false,
   });
 
-  await ensureAccountIndexes();
-  await ensureSlotIndexes();
+  await Promise.all([ensureAccountIndexes(), ensureSlotIndexes()]);
 
   // Recover any table that a crashed process left blocked. Rows younger than
   // the grace period are in-flight bookings and are left alone.
@@ -53,6 +52,5 @@ export { mongoose };
 
 /** Explicit index creation, shared by startup and the integration harness. */
 export async function ensureAccountIndexes(): Promise<void> {
-  await StaffUser.createIndexes();
-  await Reservation.createIndexes();
+  await Promise.all([StaffUser.createIndexes(), Reservation.createIndexes()]);
 }
