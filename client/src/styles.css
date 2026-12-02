@@ -558,10 +558,35 @@ select:focus-visible {
 .auth-page { align-items: center; }
 .auth-page--sign-in {
   min-height: 100dvh;
-  background: linear-gradient(rgb(28 25 23 / 22%), rgb(28 25 23 / 22%)),
+  background: radial-gradient(ellipse at center, rgb(47 32 21 / 10%), rgb(47 32 21 / 32%)),
     url('./assets/canteen-background.webp') center / cover no-repeat var(--canvas);
 }
 .auth-card { width: min(28rem, 100%); }
+
+.auth-page--sign-in .auth-card {
+  background: #f8efe3;
+  border-color: rgb(255 248 237 / 60%);
+  border-radius: 16px;
+  box-shadow: 0 4px 14px rgb(47 32 21 / 10%), 0 20px 56px rgb(47 32 21 / 18%);
+}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .auth-page--sign-in .auth-card {
+    background: rgb(255 248 237 / 78%);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .auth-page--sign-in .auth-card {
+    background: var(--surface);
+    border-color: var(--ink-soft);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 .auth-brand { margin: 0 0 1.75rem; color: var(--accent); font-weight: 650; text-align: center; }
 .auth-switch, .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .auth-switch { margin-top: 1.25rem; color: var(--ink-soft); font-size: 0.875rem; }
