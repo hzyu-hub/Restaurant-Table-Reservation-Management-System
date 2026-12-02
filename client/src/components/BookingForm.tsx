@@ -46,14 +46,16 @@ export default function BookingForm({
 
   return (
     <form className="booking-form" onSubmit={handleSubmit}>
-      <h2>Contact details</h2>
-
-      <p className="booking-form__summary">
-        {selectedTimeLabel === null
-          ? 'Select a time above to continue.'
-          : `${partySize} ${partySize === 1 ? 'guest' : 'guests'} at ${selectedTimeLabel}`}
-      </p>
-
+      <div className="booking-form__header">
+        <h2>Contact details</h2>
+        <p
+          className={`booking-form__summary${selectedTimeLabel !== null ? ' booking-form__summary--selected' : ''}`}
+        >
+          {selectedTimeLabel === null
+            ? 'Select a time above to continue.'
+            : `${partySize} ${partySize === 1 ? 'guest' : 'guests'} at ${selectedTimeLabel}`}
+        </p>
+      </div>
       <label className="field">
         <span className="field__label">Full name</span>
         <input
