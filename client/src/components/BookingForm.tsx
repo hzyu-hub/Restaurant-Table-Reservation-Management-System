@@ -52,7 +52,7 @@ export default function BookingForm({
           className={`booking-form__summary${selectedTimeLabel !== null ? ' booking-form__summary--selected' : ''}`}
         >
           {selectedTimeLabel === null
-            ? 'Select a time above to continue.'
+            ? '(Select a time above to continue.)'
             : `${partySize} ${partySize === 1 ? 'guest' : 'guests'} at ${selectedTimeLabel}`}
         </p>
       </div>

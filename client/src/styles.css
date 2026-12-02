@@ -227,9 +227,8 @@ select:focus-visible {
 .booking-form__header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.35rem 0.75rem;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
   min-height: 2rem;
 }
 
@@ -239,13 +238,13 @@ select:focus-visible {
 
 .booking-form__summary {
   margin: 0;
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   line-height: 1.4;
   color: var(--ink-soft);
 }
 
 .booking-form__summary--selected {
-  padding: 0.25rem 0.65rem;
+  padding: 0.2rem 0.6rem;
   border: 1px solid rgb(154 52 18 / 20%);
   border-radius: 999px;
   background: var(--accent-soft);
