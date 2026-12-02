@@ -176,7 +176,7 @@ export function createApp(options: AppOptions = {}): Express {
   // hop lets the rate limiter see the customer address. `true` would trust
   // any client-supplied chain and is rejected by express-rate-limit.
   app.set('trust proxy', 1);
-  app.use(cors());
+  app.use(cors({ maxAge: 600 }));
   app.use(express.json({ limit: '64kb' }));
 
   /**

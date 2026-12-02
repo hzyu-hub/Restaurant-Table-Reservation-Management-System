@@ -6,16 +6,26 @@ import BookingsPanel from './components/BookingsPanel.tsx';
 import ErrorBanner from './components/ErrorBanner.tsx';
 import { friendlyError, isExpired } from './errors.ts';
 
+const CLOCK_TTL_MS = 2 * 60 * 1000;
+
+interface ClockCache {
+  clock: ServerClock | null;
+  fetchedAt: number;
+  inFlight: Promise<ServerClock> | null;
+}
+
 type View = 'reservation' | 'bookings';
 
-function AccountWorkspace({ session, onSignOut }: {
+function AccountWorkspace({ session, initialClock, loadClock, onSignOut }: {
   session: AccountSession;
+  initialClock: ServerClock | null;
+  loadClock: (force?: boolean) => Promise<ServerClock>;
   onSignOut: (expired?: boolean) => void;
 }) {
   const customer = session.user.role === 'customer';
   const [view, setView] = useState<View>(customer ? 'reservation' : 'bookings');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [clock, setClock] = useState<ServerClock | null>(null);
+  const [clock, setClock] = useState<ServerClock | null>(initialClock);
   const [clockError, setClockError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -23,18 +33,18 @@ function AccountWorkspace({ session, onSignOut }: {
   const expire = useCallback(() => onSignOut(true), [onSignOut]);
 
   useEffect(() => {
+    if (clock !== null) return;
     let cancelled = false;
-    const controller = new AbortController();
     setClockError(null);
-    void fetchServerClock(controller.signal).then((result) => {
+    void loadClock(retry > 0).then((result) => {
       if (!cancelled) setClock(result);
     }).catch((error: unknown) => {
       if (cancelled) return;
       if (isExpired(error)) { expire(); return; }
       setClockError(friendlyError(error));
     });
-    return () => { cancelled = true; controller.abort(); };
-  }, [retry, expire]);
+    return () => { cancelled = true; };
+  }, [clock, retry, loadClock, expire]);
 
   useEffect(() => {
     // Memory-only sessions also expire while the page is idle.
@@ -101,6 +111,45 @@ function AccountWorkspace({ session, onSignOut }: {
 export default function App() {
   const [session, setSession] = useState<AccountSession | null>(null);
   const [expired, setExpired] = useState(false);
+  const clockCache = useRef<ClockCache>({ clock: null, fetchedAt: 0, inFlight: null });
+
+  const readFreshClock = useCallback((): ServerClock | null => {
+    const cache = clockCache.current;
+    if (cache.clock !== null && Date.now() - cache.fetchedAt < CLOCK_TTL_MS) {
+      return cache.clock;
+    }
+    return null;
+  }, []);
+
+  const loadClock = useCallback((force = false): Promise<ServerClock> => {
+    const cache = clockCache.current;
+    if (!force) {
+      const fresh = readFreshClock();
+      if (fresh !== null) return Promise.resolve(fresh);
+      if (cache.inFlight !== null) return cache.inFlight;
+    }
+    const request = fetchServerClock().then(
+      (result) => {
+        cache.clock = result;
+        cache.fetchedAt = Date.now();
+        if (cache.inFlight === request) cache.inFlight = null;
+        return result;
+      },
+      (error: unknown) => {
+        if (cache.inFlight === request) cache.inFlight = null;
+        throw error;
+      },
+    );
+    cache.inFlight = request;
+    return request;
+  }, [readFreshClock]);
+
+  useEffect(() => {
+    // Warm up the API and prefetch the restaurant date while the user signs in.
+    if (session !== null) return;
+    void loadClock().catch(() => undefined);
+  }, [session, loadClock]);
+
   const handleSignOut = useCallback((wasExpired = false) => {
     setSession(null);
     setExpired(wasExpired);
@@ -111,5 +160,12 @@ export default function App() {
       setExpired(false);
       setSession(nextSession);
     }} />
-  ) : <AccountWorkspace session={session} onSignOut={handleSignOut} />;
+  ) : (
+    <AccountWorkspace
+      session={session}
+      initialClock={readFreshClock()}
+      loadClock={loadClock}
+      onSignOut={handleSignOut}
+    />
+  );
 }
