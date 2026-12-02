@@ -37,7 +37,7 @@ export default function AccountAccess({ expired, onSession }: {
   };
 
   return (
-    <main className="page auth-page">
+    <main className={registering ? 'page auth-page' : 'page auth-page auth-page--sign-in'}>
       <div className="card auth-card">
         <p className="auth-brand">Table Reservations</p>
         <header className="page-header">

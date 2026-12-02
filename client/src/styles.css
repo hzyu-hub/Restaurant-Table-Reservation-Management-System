@@ -556,6 +556,11 @@ select:focus-visible {
 
 /* Account layout uses the existing warm neutrals, rust accent and form controls. */
 .auth-page { align-items: center; }
+.auth-page--sign-in {
+  min-height: 100dvh;
+  background: linear-gradient(rgb(28 25 23 / 22%), rgb(28 25 23 / 22%)),
+    url('./assets/canteen-background.webp') center / cover no-repeat var(--canvas);
+}
 .auth-card { width: min(28rem, 100%); }
 .auth-brand { margin: 0 0 1.75rem; color: var(--accent); font-weight: 650; text-align: center; }
 .auth-switch, .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
