@@ -38,6 +38,10 @@ const reservationSchema = new Schema(
       required: true,
       index: true,
     },
+    additionalTableIds: {
+      type: [{ type: Schema.Types.ObjectId, ref: 'Table' }],
+      default: undefined,
+    },
     startTime: {
       type: Date,
       required: true,

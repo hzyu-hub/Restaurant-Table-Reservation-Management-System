@@ -76,8 +76,9 @@ export default function StaffDashboard({
                   </p>
                   <p className="reservation__who">
                     {reservation.customerName}, {reservation.partySize}{' '}
-                    {reservation.partySize === 1 ? 'guest' : 'guests'}, table{' '}
-                    {reservation.table.label}
+                    {reservation.partySize === 1 ? 'guest' : 'guests'},{' '}
+                    {reservation.tables.length === 1 ? 'table' : 'tables'}{' '}
+                    {reservation.tables.map(({ label }) => label).join(', ')}
                   </p>
                   <p className="reservation__contact">
                     {reservation.customerPhone}

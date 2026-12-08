@@ -35,16 +35,9 @@ export const MIN_PARTY_SIZE = 1;
 export const MAX_PARTY_SIZE = 20;
 
 /**
- * Upper bound on how many candidate tables `createReservation` will attempt
- * before returning a conflict.
- *
- * Each attempt writes 3 slot rows, and an attempt only fails when another
- * request already holds that table's window — so the number of attempts needed
- * is at most the number of tables that fit the party. This bound therefore has
- * to comfortably exceed the restaurant's table count: with the six seeded
- * tables, a cap of 5 made the largest table unbookable whenever every smaller
- * one was taken. It stays a real safety valve, just not a reachable one in
- * normal operation.
+ * Caps the number of candidate seating arrangements tried per booking. A
+ * pair counts as one attempt, and unusually large inventories may have more
+ * possible pairs than this limit.
  */
 export const MAX_CANDIDATE_ATTEMPTS = 25;
 

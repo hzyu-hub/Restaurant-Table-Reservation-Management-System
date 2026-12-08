@@ -17,6 +17,7 @@ export interface AvailabilityResponse {
   /** Today in the RESTAURANT's timezone (`YYYY-MM-DD`), not the browser's. */
   today: string;
   durationMinutes: number;
+  tablesPerReservation?: 1 | 2;
   slots: AvailabilitySlot[];
 }
 
@@ -42,9 +43,18 @@ export interface ReservationRequest {
   time: string;
 }
 
-export interface ReservationResponse {
+interface ReservedTable {
+  label: string;
+  capacity: number;
+}
+
+interface ReservedTables {
+  table: ReservedTable;
+  tables: ReservedTable[];
+}
+
+export interface ReservationResponse extends ReservedTables {
   reference: string;
-  table: { label: string; capacity: number };
   startTime: string;
   endTime: string;
   status: string;
@@ -106,12 +116,17 @@ function parseAvailability(value: unknown): AvailabilityResponse {
   if (!Array.isArray(rawSlots)) {
     throw new Error('Malformed API response: "slots" is not an array.');
   }
+  const { tablesPerReservation } = value;
+  if (tablesPerReservation !== undefined && tablesPerReservation !== 1 && tablesPerReservation !== 2) {
+    throw new Error('Malformed API response: "tablesPerReservation" must be 1 or 2.');
+  }
   return {
     date: readString(value, 'date'),
     partySize: readNumber(value, 'partySize'),
     timezone: readString(value, 'timezone'),
     today: readString(value, 'today'),
     durationMinutes: readNumber(value, 'durationMinutes'),
+    ...(tablesPerReservation === undefined ? {} : { tablesPerReservation }),
     slots: rawSlots.map(parseAvailabilitySlot),
   };
 }
@@ -126,20 +141,29 @@ function parseServerClock(value: unknown): ServerClock {
   };
 }
 
+function parseReservedTable(value: unknown): ReservedTable {
+  if (!isRecord(value)) {
+    throw new Error('Malformed API response: "table" is not an object.');
+  }
+  return { label: readString(value, 'label'), capacity: readNumber(value, 'capacity') };
+}
+
+function parseReservedTables(value: Record<string, unknown>): ReservedTables {
+  const table = parseReservedTable(value.table);
+  const { tables } = value;
+  if (tables !== undefined && !Array.isArray(tables)) {
+    throw new Error('Malformed API response: "tables" is not an array.');
+  }
+  return { table, tables: tables?.length ? tables.map(parseReservedTable) : [table] };
+}
+
 function parseReservation(value: unknown): ReservationResponse {
   if (!isRecord(value)) {
     throw new Error('Malformed API response: reservation is not an object.');
   }
-  const rawTable = value.table;
-  if (!isRecord(rawTable)) {
-    throw new Error('Malformed API response: "table" is not an object.');
-  }
   return {
     reference: readString(value, 'reference'),
-    table: {
-      label: readString(rawTable, 'label'),
-      capacity: readNumber(rawTable, 'capacity'),
-    },
+    ...parseReservedTables(value),
     startTime: readString(value, 'startTime'),
     endTime: readString(value, 'endTime'),
     status: readString(value, 'status'),
@@ -263,16 +287,12 @@ export interface CustomerReservationList extends ServerClock {
   reservations: StaffReservation[];
 }
 
-export interface StaffReservation {
+export interface StaffReservation extends ReservedTables {
   reference: string;
   customerName: string;
   customerEmail: string | null;
   customerPhone: string;
   partySize: number;
-  table: {
-    label: string;
-    capacity: number;
-  };
   startTime: string;
   endTime: string;
   status: ReservationStatus;
@@ -344,10 +364,6 @@ function parseStaffReservation(value: unknown): StaffReservation {
   if (!isRecord(value)) {
     throw new Error('Malformed API response: reservation is not an object.');
   }
-  const rawTable = value.table;
-  if (!isRecord(rawTable)) {
-    throw new Error('Malformed API response: "table" is not an object.');
-  }
   const status = readString(value, 'status');
   if (!isReservationStatus(status)) {
     throw new Error('Malformed API response: status is not recognized.');
@@ -359,10 +375,7 @@ function parseStaffReservation(value: unknown): StaffReservation {
     customerEmail: typeof email === 'string' ? email : null,
     customerPhone: readString(value, 'customerPhone'),
     partySize: readNumber(value, 'partySize'),
-    table: {
-      label: readString(rawTable, 'label'),
-      capacity: readNumber(rawTable, 'capacity'),
-    },
+    ...parseReservedTables(value),
     startTime: readString(value, 'startTime'),
     endTime: readString(value, 'endTime'),
     status,
