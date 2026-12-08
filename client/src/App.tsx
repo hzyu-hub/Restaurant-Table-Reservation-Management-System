@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchAvailability, fetchServerClock,
-  type AccountSession, type AvailabilityResponse, type ServerClock,
+  type AvailabilityResponse, type ServerClock,
 } from './api.ts';
 import AccountAccess from './components/AccountAccess.tsx';
 import BookingPanel, { DEFAULT_PARTY_SIZE, type AvailabilityPrefetch } from './components/BookingPanel.tsx';
 import BookingsPanel from './components/BookingsPanel.tsx';
 import ErrorBanner from './components/ErrorBanner.tsx';
 import { friendlyError, isExpired } from './errors.ts';
+import { clearAccountSession, readAccountSession, storeAccountSession, type StoredAccountSession } from './sessionStorage.ts';
 
 const CLOCK_TTL_MS = 2 * 60 * 1000;
 const AVAILABILITY_TTL_MS = 60 * 1000;
@@ -32,7 +33,7 @@ function availabilityCacheKey(date: string, partySize: number): string {
 }
 
 function AccountWorkspace({ session, initialClock, loadClock, availabilityPrefetch, onSignOut }: {
-  session: AccountSession;
+  session: StoredAccountSession;
   initialClock: ServerClock | null;
   loadClock: (force?: boolean) => Promise<ServerClock>;
   availabilityPrefetch: AvailabilityPrefetch;
@@ -63,10 +64,9 @@ function AccountWorkspace({ session, initialClock, loadClock, availabilityPrefet
   }, [clock, retry, loadClock, expire]);
 
   useEffect(() => {
-    // Memory-only sessions also expire while the page is idle.
-    const timer = window.setTimeout(expire, session.expiresInSeconds * 1000);
+    const timer = window.setTimeout(expire, Math.max(0, session.expiresAt - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [session, expire]);
+  }, [session.expiresAt, expire]);
 
   const reservationLabel = customer ? 'Table Reservation' : 'New Reservation';
   const bookingsLabel = customer ? 'My Bookings' : 'Bookings';
@@ -125,7 +125,8 @@ function AccountWorkspace({ session, initialClock, loadClock, availabilityPrefet
 }
 
 export default function App() {
-  const [session, setSession] = useState<AccountSession | null>(null);
+  const [session, setSession] = useState(readAccountSession);
+  const activeSession = useRef(session);
   const [expired, setExpired] = useState(false);
   const clockCache = useRef<ClockCache>({ clock: null, fetchedAt: 0, inFlight: null });
   const availabilityCache = useRef<AvailabilityCache>({ key: null, data: null, fetchedAt: 0, inFlight: null });
@@ -222,10 +223,14 @@ export default function App() {
   }, [session, loadClock, prefetchAvailability]);
 
   const handleSignOut = useCallback((wasExpired = false) => {
+    // A request from a previous workspace can finish after another sign-in.
+    if (session === null || activeSession.current !== session) return;
+    activeSession.current = null;
+    clearAccountSession();
     invalidateAvailability();
     setSession(null);
     setExpired(wasExpired);
-  }, [invalidateAvailability]);
+  }, [session, invalidateAvailability]);
 
   return session === null ? (
     <AccountAccess expired={expired} onSession={(nextSession) => {
@@ -233,12 +238,14 @@ export default function App() {
         clockCache.current = { clock: nextSession.clock, fetchedAt: Date.now(), inFlight: null };
       }
       setExpired(false);
-      setSession(nextSession);
+      const stored = storeAccountSession(nextSession);
+      activeSession.current = stored;
+      setSession(stored);
     }} />
   ) : (
     <AccountWorkspace
       session={session}
-      initialClock={session.clock ?? readFreshClock()}
+      initialClock={readFreshClock()}
       loadClock={loadClock}
       availabilityPrefetch={availabilityPrefetch}
       onSignOut={handleSignOut}
