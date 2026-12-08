@@ -306,7 +306,7 @@ function isReservationStatus(value: string): value is ReservationStatus {
   return (STATUSES as readonly string[]).includes(value);
 }
 
-function parseAccountSession(value: unknown): AccountSession {
+export function parseAccountSession(value: unknown): AccountSession {
   if (!isRecord(value) || !isRecord(value.user)) {
     throw new Error('Malformed API response: login is not a session.');
   }
@@ -411,7 +411,7 @@ function parseStaffList(value: unknown): StaffReservationList {
   };
 }
 
-/** `POST /api/auth/login`. The token stays in memory; nothing is written to storage. */
+/** `POST /api/auth/login`. */
 export async function loginAccount(
   username: string,
   password: string,
