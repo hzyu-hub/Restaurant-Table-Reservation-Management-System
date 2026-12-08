@@ -7,8 +7,8 @@
  */
 import 'dotenv/config';
 import { randomBytes } from 'node:crypto';
-import bcrypt from 'bcryptjs';
 import { connectToDatabase, disconnectFromDatabase } from '../db.js';
+import { hashPassword } from '../lib/auth.js';
 import { StaffUser } from '../models/StaffUser.js';
 import { Table } from '../models/Table.js';
 
@@ -22,7 +22,6 @@ const SEED_TABLES: readonly { label: string; capacity: number }[] = [
 ];
 
 const SEED_STAFF_USERNAME = 'staff';
-const BCRYPT_ROUNDS = 10;
 
 /** Length of the generated password, in bytes of entropy before base64. */
 const GENERATED_PASSWORD_BYTES = 18;
@@ -78,7 +77,7 @@ async function seed(): Promise<void> {
   console.log(`[seed] tables ready: ${SEED_TABLES.length} upserted, ${tableCount} total`);
 
   const { password, generated } = resolveStaffPassword();
-  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  const passwordHash = await hashPassword(password);
   await StaffUser.updateOne(
     { username: SEED_STAFF_USERNAME },
     {

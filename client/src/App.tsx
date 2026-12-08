@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchServerClock, type AccountSession, type ServerClock } from './api.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  fetchAvailability, fetchServerClock,
+  type AccountSession, type AvailabilityResponse, type ServerClock,
+} from './api.ts';
 import AccountAccess from './components/AccountAccess.tsx';
-import BookingPanel from './components/BookingPanel.tsx';
+import BookingPanel, { DEFAULT_PARTY_SIZE, type AvailabilityPrefetch } from './components/BookingPanel.tsx';
 import BookingsPanel from './components/BookingsPanel.tsx';
 import ErrorBanner from './components/ErrorBanner.tsx';
 import { friendlyError, isExpired } from './errors.ts';
 
 const CLOCK_TTL_MS = 2 * 60 * 1000;
+const AVAILABILITY_TTL_MS = 60 * 1000;
 
 interface ClockCache {
   clock: ServerClock | null;
@@ -14,12 +18,24 @@ interface ClockCache {
   inFlight: Promise<ServerClock> | null;
 }
 
+interface AvailabilityCache {
+  key: string | null;
+  data: AvailabilityResponse | null;
+  fetchedAt: number;
+  inFlight: Promise<AvailabilityResponse> | null;
+}
+
 type View = 'reservation' | 'bookings';
 
-function AccountWorkspace({ session, initialClock, loadClock, onSignOut }: {
+function availabilityCacheKey(date: string, partySize: number): string {
+  return `${date}:${partySize}`;
+}
+
+function AccountWorkspace({ session, initialClock, loadClock, availabilityPrefetch, onSignOut }: {
   session: AccountSession;
   initialClock: ServerClock | null;
   loadClock: (force?: boolean) => Promise<ServerClock>;
+  availabilityPrefetch: AvailabilityPrefetch;
   onSignOut: (expired?: boolean) => void;
 }) {
   const customer = session.user.role === 'customer';
@@ -97,9 +113,9 @@ function AccountWorkspace({ session, initialClock, loadClock, onSignOut }: {
               <ErrorBanner message={clockError} onDismiss={() => setRetry((value) => value + 1)} />
               <button type="button" className="ghost-button" onClick={() => setRetry((value) => value + 1)}>Try again</button>
             </> : clock === null ? <p role="status">Getting ready… This may take a moment.</p> : view === 'reservation' ? (
-              <BookingPanel session={session} clock={clock} onExpired={expire} />
+              <BookingPanel session={session} clock={clock} prefetched={availabilityPrefetch} onExpired={expire} />
             ) : (
-              <BookingsPanel session={session} clock={clock} onExpired={expire} />
+              <BookingsPanel session={session} clock={clock} onExpired={expire} onReservationChanged={availabilityPrefetch.invalidate} />
             )}
           </div>
         </main>
@@ -112,6 +128,7 @@ export default function App() {
   const [session, setSession] = useState<AccountSession | null>(null);
   const [expired, setExpired] = useState(false);
   const clockCache = useRef<ClockCache>({ clock: null, fetchedAt: 0, inFlight: null });
+  const availabilityCache = useRef<AvailabilityCache>({ key: null, data: null, fetchedAt: 0, inFlight: null });
 
   const readFreshClock = useCallback((): ServerClock | null => {
     const cache = clockCache.current;
@@ -120,6 +137,58 @@ export default function App() {
     }
     return null;
   }, []);
+
+  const readFreshAvailability = useCallback((date: string, partySize: number): AvailabilityResponse | null => {
+    const cache = availabilityCache.current;
+    const key = availabilityCacheKey(date, partySize);
+    if (cache.key === key && cache.data !== null && Date.now() - cache.fetchedAt < AVAILABILITY_TTL_MS) {
+      return cache.data;
+    }
+    return null;
+  }, []);
+
+  const awaitInFlightAvailability = useCallback((date: string, partySize: number): Promise<AvailabilityResponse> | null => {
+    const cache = availabilityCache.current;
+    if (cache.key === availabilityCacheKey(date, partySize)) {
+      return cache.inFlight;
+    }
+    return null;
+  }, []);
+
+  const invalidateAvailability = useCallback(() => {
+    availabilityCache.current = { key: null, data: null, fetchedAt: 0, inFlight: null };
+  }, []);
+
+  const prefetchAvailability = useCallback((date: string, partySize: number): void => {
+    const key = availabilityCacheKey(date, partySize);
+    const cache = availabilityCache.current;
+    if (cache.key === key) {
+      if (cache.data !== null && Date.now() - cache.fetchedAt < AVAILABILITY_TTL_MS) return;
+      if (cache.inFlight !== null) return;
+    }
+    const request = fetchAvailability(date, partySize).then(
+      (result) => {
+        if (availabilityCache.current.inFlight === request) {
+          availabilityCache.current = { key, data: result, fetchedAt: Date.now(), inFlight: null };
+        }
+        return result;
+      },
+      (error: unknown) => {
+        if (availabilityCache.current.inFlight === request) {
+          availabilityCache.current = { key: null, data: null, fetchedAt: 0, inFlight: null };
+        }
+        throw error;
+      },
+    );
+    availabilityCache.current = { key, data: null, fetchedAt: 0, inFlight: request };
+    void request.catch(() => undefined);
+  }, []);
+
+  const availabilityPrefetch = useMemo<AvailabilityPrefetch>(() => ({
+    readFresh: readFreshAvailability,
+    awaitInFlight: awaitInFlightAvailability,
+    invalidate: invalidateAvailability,
+  }), [readFreshAvailability, awaitInFlightAvailability, invalidateAvailability]);
 
   const loadClock = useCallback((force = false): Promise<ServerClock> => {
     const cache = clockCache.current;
@@ -145,26 +214,33 @@ export default function App() {
   }, [readFreshClock]);
 
   useEffect(() => {
-    // Warm up the API and prefetch the restaurant date while the user signs in.
+    // Warm up the API, restaurant clock, and default availability while the user signs in.
     if (session !== null) return;
-    void loadClock().catch(() => undefined);
-  }, [session, loadClock]);
+    void loadClock()
+      .then((result) => { prefetchAvailability(result.today, DEFAULT_PARTY_SIZE); })
+      .catch(() => undefined);
+  }, [session, loadClock, prefetchAvailability]);
 
   const handleSignOut = useCallback((wasExpired = false) => {
+    invalidateAvailability();
     setSession(null);
     setExpired(wasExpired);
-  }, []);
+  }, [invalidateAvailability]);
 
   return session === null ? (
     <AccountAccess expired={expired} onSession={(nextSession) => {
+      if (nextSession.clock !== undefined) {
+        clockCache.current = { clock: nextSession.clock, fetchedAt: Date.now(), inFlight: null };
+      }
       setExpired(false);
       setSession(nextSession);
     }} />
   ) : (
     <AccountWorkspace
       session={session}
-      initialClock={readFreshClock()}
+      initialClock={session.clock ?? readFreshClock()}
       loadClock={loadClock}
+      availabilityPrefetch={availabilityPrefetch}
       onSignOut={handleSignOut}
     />
   );

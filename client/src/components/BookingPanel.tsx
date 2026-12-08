@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ApiRequestError, createReservation, fetchAvailability,
-  type AccountSession, type AvailabilitySlot, type ReservationResponse, type ServerClock,
+  type AccountSession, type AvailabilityResponse, type AvailabilitySlot,
+  type ReservationResponse, type ServerClock,
 } from '../api.ts';
 import { friendlyError, isExpired } from '../errors.ts';
 import { formatRestaurantTime } from '../staff.ts';
@@ -10,19 +11,29 @@ import Confirmation from './Confirmation.tsx';
 import ErrorBanner from './ErrorBanner.tsx';
 import SlotPicker from './SlotPicker.tsx';
 
-export default function BookingPanel({ session, clock, onExpired }: {
+export const DEFAULT_PARTY_SIZE = 2;
+
+export interface AvailabilityPrefetch {
+  readFresh: (date: string, partySize: number) => AvailabilityResponse | null;
+  awaitInFlight: (date: string, partySize: number) => Promise<AvailabilityResponse> | null;
+  invalidate: () => void;
+}
+
+export default function BookingPanel({ session, clock, prefetched, onExpired }: {
   session: AccountSession;
   clock: ServerClock;
+  prefetched?: AvailabilityPrefetch;
   onExpired: () => void;
 }) {
+  const initialAvailability = prefetched?.readFresh(clock.today, DEFAULT_PARTY_SIZE) ?? null;
   const [date, setDate] = useState(clock.today);
-  const [today, setToday] = useState(clock.today);
-  const [timeZone, setTimeZone] = useState(clock.timezone);
-  const [partySize, setPartySize] = useState(2);
-  const [slots, setSlots] = useState<AvailabilitySlot[]>([]);
-  const [duration, setDuration] = useState(90);
+  const [today, setToday] = useState(initialAvailability?.today ?? clock.today);
+  const [timeZone, setTimeZone] = useState(initialAvailability?.timezone ?? clock.timezone);
+  const [partySize, setPartySize] = useState(DEFAULT_PARTY_SIZE);
+  const [slots, setSlots] = useState<AvailabilitySlot[]>(initialAvailability?.slots ?? []);
+  const [duration, setDuration] = useState(initialAvailability?.durationMinutes ?? 90);
   const [selected, setSelected] = useState<AvailabilitySlot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialAvailability === null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reservation, setReservation] = useState<ReservationResponse | null>(null);
@@ -37,14 +48,27 @@ export default function BookingPanel({ session, clock, onExpired }: {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    setLoading(true);
-    setSlots([]);
-    setSelected(null);
     if (!date || reservation !== null) {
       setLoading(false);
       return;
     }
-    void fetchAvailability(date, partySize, controller.signal).then((result) => {
+    if (refresh === 0) {
+      const fresh = prefetched?.readFresh(date, partySize) ?? null;
+      if (fresh !== null) {
+        setSlots(fresh.slots);
+        setToday(fresh.today);
+        setTimeZone(fresh.timezone);
+        setDuration(fresh.durationMinutes);
+        setLoading(false);
+        return;
+      }
+    }
+    setLoading(true);
+    setSlots([]);
+    setSelected(null);
+    const pendingRequest = refresh === 0 ? (prefetched?.awaitInFlight(date, partySize) ?? null) : null;
+    const request = pendingRequest ?? fetchAvailability(date, partySize, controller.signal);
+    void request.then((result) => {
       if (cancelled) return;
       setSlots(result.slots);
       setToday(result.today);
@@ -58,7 +82,7 @@ export default function BookingPanel({ session, clock, onExpired }: {
       if (!cancelled) setLoading(false);
     });
     return () => { cancelled = true; controller.abort(); };
-  }, [date, partySize, refresh, reservation, onExpired]);
+  }, [date, partySize, refresh, reservation, onExpired, prefetched]);
 
   const submit = async (values: CustomerFormValues) => {
     if (pending.current || selected === null || !date || loading) return;
@@ -72,12 +96,14 @@ export default function BookingPanel({ session, clock, onExpired }: {
       const created = await createReservation(session.token, {
         ...values, customerEmail: values.customerEmail || undefined, partySize, date, time,
       });
+      prefetched?.invalidate();
       if (alive.current) setReservation(created);
     } catch (cause: unknown) {
       if (!alive.current) return;
       if (isExpired(cause)) { onExpired(); return; }
       setError(friendlyError(cause));
       if (cause instanceof ApiRequestError && cause.status === 409) {
+        prefetched?.invalidate();
         setSelected(null);
         setRefresh((value) => value + 1);
       }
@@ -89,6 +115,7 @@ export default function BookingPanel({ session, clock, onExpired }: {
 
   if (reservation !== null) return <Confirmation reservation={reservation} timeZone={timeZone}
     onBookAnother={() => {
+      prefetched?.invalidate();
       setReservation(null);
       setSelected(null);
       setError(null);
@@ -121,7 +148,7 @@ export default function BookingPanel({ session, clock, onExpired }: {
           : <SlotPicker slots={slots} timeZone={timeZone} selectedStartTime={selected?.startTime ?? null}
             disabled={submitting} onSelect={(slot) => { setSelected(slot); setError(null); }} />}
         {!loading && error !== null && <button type="button" className="ghost-button"
-          onClick={() => { setError(null); setRefresh((value) => value + 1); }}>Try again</button>}
+          onClick={() => { prefetched?.invalidate(); setError(null); setRefresh((value) => value + 1); }}>Try again</button>}
       </section>
       <BookingForm selectedTimeLabel={selected === null ? null : formatRestaurantTime(selected.startTime, timeZone)}
         partySize={partySize} submitting={submitting}

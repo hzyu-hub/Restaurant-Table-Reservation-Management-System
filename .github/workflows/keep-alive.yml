@@ -1,0 +1,25 @@
+name: Keep API Alive
+
+on:
+  schedule:
+    # Ping Render free tier every 10 minutes to avoid 15-minute idle spin-down.
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-api-alive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    name: Ping /api/health
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wake or keep API warm
+        run: |
+          curl --fail --silent --show-error --retry 2 --retry-delay 5 --max-time 60 \
+            https://restaurant-reservations-api-eqnl.onrender.com/api/health > /dev/null
+          echo "API health check passed."
