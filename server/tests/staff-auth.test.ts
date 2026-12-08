@@ -57,6 +57,7 @@ interface StaffListBody {
   date: string;
   timezone: string;
   counts: { day: number; week: number; month: number; year: number };
+  trend: Record<'day' | 'week' | 'month' | 'year', { start: string; count: number }[]>;
   reservations: StaffReservation[];
 }
 
@@ -353,7 +354,7 @@ describe('GET /api/staff/reservations', () => {
     expect(errorBody(response.body).error.code).toBe('INVALID_DATE');
   });
 
-  it('returns active day, week, month, and year counts excluding cancelled and no-show bookings', async () => {
+  it('returns counts and zero-filled trends for confirmed, seated, and completed bookings', async () => {
     await seedStaff();
     const [table] = await seedTables([4]);
     const makeBooking = async (
@@ -396,9 +397,35 @@ describe('GET /api/staff/reservations', () => {
     expect(response.status).toBe(200);
     const body = response.body as StaffListBody;
     expect(body.counts).toEqual({ day: 2, week: 4, month: 5, year: 6 });
+    expect(body.trend).toEqual({
+      day: Array.from({ length: 24 }, (_, hour) => ({
+        start: `${String(hour).padStart(2, '0')}:00`,
+        count: hour === 12 || hour === 18 ? 1 : 0,
+      })),
+      week: [
+        { start: '2026-12-07', count: 1 },
+        { start: '2026-12-08', count: 0 },
+        { start: '2026-12-09', count: 2 },
+        { start: '2026-12-10', count: 0 },
+        { start: '2026-12-11', count: 0 },
+        { start: '2026-12-12', count: 0 },
+        { start: '2026-12-13', count: 1 },
+      ],
+      month: Array.from({ length: 31 }, (_, index) => ({
+        start: `2026-12-${String(index + 1).padStart(2, '0')}`,
+        count: ({ 7: 1, 9: 2, 13: 1, 20: 1 } as Record<number, number>)[index + 1] ?? 0,
+      })),
+      year: Array.from({ length: 12 }, (_, index) => ({
+        start: `2026-${String(index + 1).padStart(2, '0')}`,
+        count: ({ 6: 1, 12: 5 } as Record<number, number>)[index + 1] ?? 0,
+      })),
+    });
   });
 
-  it('counts a Monday-to-Sunday week accurately across a year boundary', async () => {
+  it.each([
+    ['2027-01-01', { day: 1, week: 2, month: 2, year: 2 }, { start: '2027-01', count: 2 }],
+    ['2026-12-31', { day: 0, week: 2, month: 1, year: 1 }, { start: '2026-12', count: 1 }],
+  ] as const)('returns the full New Year week for %s', async (date, counts, yearBucket) => {
     await seedStaff();
     const [table] = await seedTables([2]);
     const insert = async (reference: string, dateIso: string): Promise<void> => {
@@ -424,9 +451,69 @@ describe('GET /api/staff/reservations', () => {
     const response = await request(createApp())
       .get('/api/staff/reservations')
       .set('Authorization', `Bearer ${session.token}`)
-      .query({ date: '2027-01-01' });
+      .query({ date });
 
     expect(response.status).toBe(200);
-    expect((response.body as StaffListBody).counts).toEqual({ day: 1, week: 2, month: 2, year: 2 });
+    const body = response.body as StaffListBody;
+    expect(body.counts).toEqual(counts);
+    expect(body.trend).toMatchObject({
+      week: [
+        { start: '2026-12-28', count: 0 },
+        { start: '2026-12-29', count: 1 },
+        { start: '2026-12-30', count: 0 },
+        { start: '2026-12-31', count: 0 },
+        { start: '2027-01-01', count: 1 },
+        { start: '2027-01-02', count: 0 },
+        { start: '2027-01-03', count: 0 },
+      ],
+    });
+    expect(body.trend.year.filter(({ count }) => count > 0)).toEqual([yearBucket]);
+  });
+
+  it.each([
+    {
+      date: '2026-03-08',
+      starts: ['2026-03-08T06:30:00Z', '2026-03-08T07:30:00Z', '2026-03-09T03:30:00Z'],
+      nextMidnight: '2026-03-09T04:00:00Z',
+      hours: { 1: 1, 3: 1, 23: 1 },
+    },
+    {
+      date: '2026-11-01',
+      starts: ['2026-11-01T05:30:00Z', '2026-11-01T06:30:00Z', '2026-11-02T04:30:00Z'],
+      nextMidnight: '2026-11-02T05:00:00Z',
+      hours: { 1: 2, 23: 1 },
+    },
+  ])('groups the 24 Toronto wall-clock labels on $date', async ({ date, starts, nextMidnight, hours }) => {
+    await seedStaff();
+    const [table] = await seedTables([2]);
+    await Reservation.insertMany([...starts, nextMidnight].map((start, index) => {
+      const startTime = new Date(start);
+      return {
+        reference: `RDST${index}`,
+        customerName: 'Guest',
+        customerPhone: '4165550100',
+        partySize: 2,
+        tableId: table._id,
+        startTime,
+        endTime: new Date(startTime.getTime() + 90 * 60_000),
+        status: 'CONFIRMED',
+      };
+    }));
+
+    const session = await login();
+    const response = await request(createApp())
+      .get('/api/staff/reservations')
+      .set('Authorization', `Bearer ${session.token}`)
+      .query({ date });
+
+    expect(response.status).toBe(200);
+    const body = response.body as StaffListBody;
+    expect(body.counts.day).toBe(3);
+    expect(body.trend).toMatchObject({
+      day: Array.from({ length: 24 }, (_, hour) => ({
+        start: `${String(hour).padStart(2, '0')}:00`,
+        count: (hours as Record<number, number>)[hour] ?? 0,
+      })),
+    });
   });
 });
