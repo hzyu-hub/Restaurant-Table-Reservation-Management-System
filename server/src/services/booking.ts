@@ -2,7 +2,7 @@
  * Booking domain service.
  *
  * Availability reads are plain queries. Writes use the FR4 concurrency guard:
- * 3 `tableSlots` rows per booking, protected by the unique `{tableId, slotStart}`
+ * 3 `tableSlots` rows per physical table, protected by the unique `{tableId, slotStart}`
  * index. We never do "check then insert" - we insert and let the unique index
  * arbitrate, then repair whatever the insert left behind.
  *
@@ -64,6 +64,7 @@ export interface AvailabilityResult {
    */
   today: string;
   durationMinutes: number;
+  tablesPerReservation?: 2;
   slots: AvailabilitySlot[];
 }
 
@@ -71,6 +72,7 @@ export interface AvailabilityResult {
 export interface CreatedReservation {
   reference: string;
   table: { label: string; capacity: number };
+  tables: { label: string; capacity: number }[];
   startTime: string;
   endTime: string;
   status: string;
@@ -136,6 +138,57 @@ function resolveRequestedWindow(date: string, time: string): {
   };
 }
 
+const LARGE_PARTY_PRIMARY_CAPACITY = 10;
+const EXACT_PAIR_PARTY_SIZE = 12;
+
+type SeatingTable = { _id: mongoose.Types.ObjectId; label: string; capacity: number };
+
+async function findSeatingTables(partySize: number) {
+  const paired = partySize > LARGE_PARTY_PRIMARY_CAPACITY;
+  const exactPair = partySize === EXACT_PAIR_PARTY_SIZE;
+  const minimumCapacity = paired ? partySize - LARGE_PARTY_PRIMARY_CAPACITY : partySize;
+  const capacity = exactPair
+    ? { $in: [LARGE_PARTY_PRIMARY_CAPACITY, minimumCapacity] }
+    : { $gte: minimumCapacity };
+  const tables = await Table.find({ active: true, capacity })
+    .sort({ capacity: 1, label: 1, _id: 1 })
+    .lean();
+  return { tables, paired, exactPair };
+}
+
+/** Counts disjoint bookings among the eligible tables that are free. */
+function countBookings(tables: SeatingTable[], paired: boolean, exactPair: boolean): number {
+  if (!paired) return tables.length;
+
+  const primaries = tables.filter(({ capacity }) => capacity === LARGE_PARTY_PRIMARY_CAPACITY).length;
+  const otherSecondaries = tables.length - primaries;
+  const mixedPairs = Math.min(primaries, otherSecondaries);
+  // Any remaining 10-seaters can pair with one another, except for 12 guests.
+  return exactPair ? mixedPairs : mixedPairs + Math.floor((primaries - mixedPairs) / 2);
+}
+
+function* seatingCandidates(
+  tables: SeatingTable[],
+  paired: boolean,
+  exactPair: boolean,
+): Generator<[SeatingTable, SeatingTable?]> {
+  if (!paired) {
+    for (const table of tables) yield [table];
+    return;
+  }
+
+  const primaries = tables.filter(({ capacity }) => capacity === LARGE_PARTY_PRIMARY_CAPACITY);
+  // Try the secondary tables in best-fit order. For two 10-seaters, yield
+  // each physical pair once, with the earlier table as primary.
+  for (const secondary of tables) {
+    if (exactPair && secondary.capacity === LARGE_PARTY_PRIMARY_CAPACITY) continue;
+    for (const primary of primaries) {
+      if (primary === secondary) break;
+      yield [primary, secondary];
+    }
+  }
+}
+
 /**
  * Availability for every bookable start time on a local date.
  *
@@ -146,14 +199,8 @@ export async function getAvailability(
   date: string,
   partySize: number,
 ): Promise<AvailabilityResult> {
-  const candidates = await Table.find({
-    active: true,
-    capacity: { $gte: partySize },
-  })
-    .sort({ capacity: 1, label: 1 })
-    .lean();
-
-  const candidateIds = candidates.map((table) => table._id);
+  const { tables, paired, exactPair } = await findSeatingTables(partySize);
+  const candidateIds = tables.map((table) => table._id);
   const probeInstants = occupancyProbeInstants(date);
 
   // Every slot row that could block any booking of this day sits inside the
@@ -183,16 +230,10 @@ export async function getAvailability(
 
     const tablesAvailable = isPast
       ? 0
-      : candidates.reduce((count, table) => {
+      : countBookings(tables.filter((table) => {
           const occupied = occupiedByTable.get(String(table._id));
-          if (occupied === undefined) {
-            return count + 1;
-          }
-          const blocked = windowInstants.some((instant) =>
-            occupied.has(instant.getTime()),
-          );
-          return blocked ? count : count + 1;
-        }, 0);
+          return !windowInstants.some((instant) => occupied?.has(instant.getTime()));
+        }), paired, exactPair);
 
     return {
       startTime: toIsoString(startTime),
@@ -208,24 +249,12 @@ export async function getAvailability(
     timezone: RESTAURANT_TIMEZONE,
     today: todayInRestaurantTimezone(),
     durationMinutes: BOOKING_DURATION_MINUTES,
+    ...(paired ? { tablesPerReservation: 2 } : {}),
     slots,
   };
 }
 
-/**
- * Builds the message for `NO_TABLE_AVAILABLE`.
- *
- * The customer needs to know which of two situations they hit:
- *
- * 1. The party is larger than anything the restaurant can seat. Telling them
- *    "no table available" would imply another time might work, so the message
- *    names the real maximum and tells them to phone instead.
- * 2. The party fits some table, but none of the fitting tables exist right now
- *    (all deactivated). Rare, and a phone call is still the right answer.
- *
- * The maximum is read from the table inventory rather than hardcoded, so adding
- * a larger table never leaves this message lying.
- */
+/** Builds the inventory-level error when no valid seating arrangement exists. */
 async function describeNoTableAvailable(partySize: number): Promise<string> {
   const largest = await Table.findOne({ active: true })
     .sort({ capacity: -1 })
@@ -236,33 +265,25 @@ async function describeNoTableAvailable(partySize: number): Promise<string> {
     return 'Online booking is unavailable right now. Please call the restaurant.';
   }
 
-  if (partySize > largest.capacity) {
+  if (largest.capacity < LARGE_PARTY_PRIMARY_CAPACITY && partySize > largest.capacity) {
     return (
       `Online booking seats up to ${largest.capacity} guests. ` +
       'For a larger party, please call the restaurant.'
     );
   }
 
-  return 'No table can seat that party size. Please call the restaurant.';
+  return 'No table arrangement can seat that party size. Please call the restaurant.';
 }
 
 /**
  * Creates a reservation, or throws:
  * - 400 `ApiError` for invalid input / past start / off-grid start
- * - 409 `NO_TABLE_AVAILABLE` when no table fits the party
- * - 409 `BOOKING_CONFLICT` when every fitting table's window is already taken
+ * - 409 `NO_TABLE_AVAILABLE` when the inventory cannot fit the party
+ * - 409 `BOOKING_CONFLICT` when every eligible arrangement overlaps an existing hold
  * - 503 `CAPACITY_EXHAUSTED` when the attempt cap is hit before that
  *
- * Algorithm (FR4):
- * 1. Resolve the local wall clock request to a UTC window (400 on bad input).
- * 2. Pick candidate tables, smallest sufficient capacity first (best fit).
- * 3. Generate the reservation id up front so slot rows can be cleaned up.
- * 4. `reserveWindow` inserts the 3 slot rows with `{ ordered: false }` - the
- *    unique `{tableId, slotStart}` index rejects the losing racer. On a
- *    duplicate key the partial rows are deleted and we try the next table.
- * 5. Only once the slots are secured is the Reservation document written. If
- *    that write fails, the slot rows are removed again so no table is left
- *    falsely blocked.
+ * Creation and availability use the same eligible inventory. The slot
+ * unique index arbitrates writes before we persist the reservation.
  */
 export async function createReservation(
   input: ReservationInput,
@@ -280,25 +301,14 @@ export async function createReservation(
     );
   }
 
-  const candidates = await Table.find({
-    active: true,
-    capacity: { $gte: input.partySize },
-  })
-    .sort({ capacity: 1, label: 1 })
-    .lean();
-
-  if (candidates.length === 0) {
-    throw ApiError.conflict(
-      'NO_TABLE_AVAILABLE',
-      await describeNoTableAvailable(input.partySize),
-    );
-  }
+  const { tables, paired, exactPair } = await findSeatingTables(input.partySize);
 
   const reservationId = new mongoose.Types.ObjectId();
   let attempts = 0;
   let hitAttemptCap = false;
 
-  for (const table of candidates) {
+  for (const [primary, secondary] of seatingCandidates(tables, paired, exactPair)) {
+    const additionalTableIds = secondary ? [secondary._id] : undefined;
     if (attempts >= MAX_CANDIDATE_ATTEMPTS) {
       // The cap, not the candidate list, is what stopped us.
       hitAttemptCap = true;
@@ -307,7 +317,7 @@ export async function createReservation(
     attempts += 1;
 
     const reserved = await reserveWindow({
-      tableId: table._id,
+      tableIds: [primary._id, ...(additionalTableIds ?? [])],
       reservationId,
       slotStarts: slotInstants,
     });
@@ -325,15 +335,21 @@ export async function createReservation(
         customerEmail: input.customerEmail,
         customerPhone: input.customerPhone,
         partySize: input.partySize,
-        tableId: table._id,
+        tableId: primary._id,
+        additionalTableIds,
         startTime,
         endTime,
         status: 'CONFIRMED',
       });
 
+      const table = { label: primary.label, capacity: primary.capacity };
+      const bookedTables = [table];
+      if (secondary) bookedTables.push({ label: secondary.label, capacity: secondary.capacity });
+
       return {
         reference: reservation.reference,
-        table: { label: table.label, capacity: table.capacity },
+        table,
+        tables: bookedTables,
         startTime: toIsoString(reservation.startTime),
         endTime: toIsoString(reservation.endTime),
         status: reservation.status,
@@ -347,10 +363,10 @@ export async function createReservation(
     }
   }
 
-  // Running out of attempts is an internal condition, not "somebody just took
-  // that slot": reporting it as a 409 BOOKING_CONFLICT would tell the customer
-  // to try another time when the real cause is that the candidate cap is too
-  // low for the table count. Unreachable with six tables and a cap of 25.
+  if (attempts === 0) {
+    throw ApiError.conflict('NO_TABLE_AVAILABLE', await describeNoTableAvailable(input.partySize));
+  }
+
   if (hitAttemptCap) {
     throw new ApiError(
       503,

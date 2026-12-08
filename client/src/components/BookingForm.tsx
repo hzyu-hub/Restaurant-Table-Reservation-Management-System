@@ -8,7 +8,8 @@ export interface CustomerFormValues {
 
 interface BookingFormProps {
   selectedTimeLabel: string | null;
-  partySize: number;
+  partySize: number | null;
+  tablesPerReservation?: 1 | 2 | undefined;
   submitting: boolean;
   initialValues?: CustomerFormValues;
   onSubmit: (values: CustomerFormValues) => void;
@@ -18,6 +19,7 @@ interface BookingFormProps {
 export default function BookingForm({
   selectedTimeLabel,
   partySize,
+  tablesPerReservation,
   submitting,
   initialValues,
   onSubmit,
@@ -28,6 +30,7 @@ export default function BookingForm({
 
   const canSubmit =
     selectedTimeLabel !== null &&
+    partySize !== null &&
     customerName.trim().length >= 2 &&
     customerPhone.trim().length >= 10 &&
     !submitting;
@@ -51,9 +54,9 @@ export default function BookingForm({
         <p
           className={`booking-form__summary${selectedTimeLabel !== null ? ' booking-form__summary--selected' : ''}`}
         >
-          {selectedTimeLabel === null
+          {selectedTimeLabel === null || partySize === null
             ? '(Select a time above to continue.)'
-            : `${partySize} ${partySize === 1 ? 'guest' : 'guests'} at ${selectedTimeLabel}`}
+            : `${partySize} ${partySize === 1 ? 'guest' : 'guests'}${tablesPerReservation === 2 ? ' across 2 tables' : ''} at ${selectedTimeLabel}`}
         </p>
       </div>
       <label className="field">

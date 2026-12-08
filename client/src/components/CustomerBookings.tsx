@@ -68,7 +68,10 @@ export default function CustomerBookings({ reservations, timeZone, loading, pend
                 <p className="reservation__time">{dateLabel(item.startTime)}
                   <span className={`status status--${item.status.toLowerCase()}`}>{item.status.replaceAll('_', ' ')}</span></p>
                 <p className="reservation__who">{formatRestaurantTime(item.startTime, timeZone)} – {formatRestaurantTime(item.endTime, timeZone)}</p>
-                <p className="reservation__contact">{item.partySize} {item.partySize === 1 ? 'guest' : 'guests'} · Table {item.table.label}</p>
+                <p className="reservation__contact">
+                  {item.partySize} {item.partySize === 1 ? 'guest' : 'guests'} ·{' '}
+                  {item.tables.length === 1 ? 'Table' : 'Tables'} {item.tables.map(({ label }) => label).join(', ')}
+                </p>
                 <p className="reservation__contact">Reference: <span className="reservation__reference">{item.reference}</span></p>
               </div>
               {canCancel && <div className="customer-cancel">

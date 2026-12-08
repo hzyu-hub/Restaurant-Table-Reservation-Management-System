@@ -62,9 +62,9 @@ export default function Confirmation({
           </dd>
         </div>
         <div>
-          <dt>Table</dt>
+          <dt>{reservation.tables.length === 1 ? 'Table' : 'Tables'}</dt>
           <dd>
-            {reservation.table.label} (seats {reservation.table.capacity})
+            {reservation.tables.map(({ label, capacity }) => `${label} (seats ${capacity})`).join(', ')}
           </dd>
         </div>
         <div>

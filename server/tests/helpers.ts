@@ -85,8 +85,8 @@ function blocksCapacity(status: string): boolean {
  * testing one scenario (audit 4.1, rec 3).
  *
  * For EVERY reservation:
- * - if its status is blocking, exactly `SLOTS_PER_BOOKING` slot rows exist for
- *   that reservation id, and each one sits on its table inside its window;
+ * - if its status is blocking, each assigned table owns exactly
+ *   `SLOTS_PER_BOOKING` slot rows inside its window;
  * - if its status is not blocking, zero slot rows exist for it.
  *
  * And globally: no slot row references a reservation that does not exist. Call
@@ -117,16 +117,18 @@ export async function assertSlotInvariant(): Promise<void> {
     const label = `reservation ${reservation.reference} (${status})`;
 
     if (blocksCapacity(status)) {
-      expect(rows, `${label} must own ${SLOTS_PER_BOOKING} slot rows`).toHaveLength(
-        SLOTS_PER_BOOKING,
+      const tableIds = [reservation.tableId, ...(reservation.additionalTableIds ?? [])].map(String);
+      expect(rows, `${label} must own one window per assigned table`).toHaveLength(
+        SLOTS_PER_BOOKING * tableIds.length,
       );
+      for (const tableId of tableIds) {
+        expect(rows.filter((row) => row.tableId === tableId), `${label} on table ${tableId}`)
+          .toHaveLength(SLOTS_PER_BOOKING);
+      }
 
       const windowStart = reservation.startTime.getTime();
       const windowEnd = reservation.endTime.getTime();
       for (const row of rows) {
-        expect(row.tableId, `${label} has a slot row on the wrong table`).toBe(
-          String(reservation.tableId),
-        );
         const instant = row.slotStart.getTime();
         expect(
           instant >= windowStart && instant < windowEnd,

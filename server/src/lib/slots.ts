@@ -65,7 +65,7 @@ export interface OccupiedSlot {
 
 /** The window one booking wants to own. */
 export interface ReserveWindowRequest {
-  tableId: mongoose.Types.ObjectId;
+  tableIds: readonly mongoose.Types.ObjectId[];
   reservationId: mongoose.Types.ObjectId;
   /** Exactly `SLOTS_PER_BOOKING` instants, in ascending order. */
   slotStarts: readonly Date[];
@@ -76,7 +76,7 @@ export interface ReserveWindowRequest {
  *
  * `SLOT_TAKEN` means another request already holds at least one of the rows:
  * an expected, recoverable outcome that the caller handles by trying the next
- * candidate table. Any other failure is rethrown, because it is not something
+ * seating arrangement. Any other failure is rethrown, because it is not something
  * the caller can route around.
  */
 export type ReserveWindowResult =
@@ -205,17 +205,15 @@ export async function ensureSlotIndexes(): Promise<void> {
 }
 
 /**
- * Attempts to take `SLOTS_PER_BOOKING` consecutive rows for one table.
- *
- * The insert is the arbitration: `{ ordered: false }` keeps going after the
- * first duplicate so a losing attempt may already own some of the rows. The
- * cleanup below is mandatory, not defensive - leaving those rows behind would
- * block a table that nobody booked.
+ * Attempts to claim the window on every table, using physical ID order and
+ * then chronological order for the slot rows. Stop at the first conflict so
+ * concurrent requests for the same pair cannot each claim a subset and both
+ * lose. A failed insert may leave a prefix of rows to release.
  */
 export async function reserveWindow(
   request: ReserveWindowRequest,
 ): Promise<ReserveWindowResult> {
-  const { tableId, reservationId, slotStarts } = request;
+  const { tableIds, reservationId, slotStarts } = request;
 
   if (slotStarts.length !== SLOTS_PER_BOOKING) {
     throw new Error(
@@ -223,10 +221,12 @@ export async function reserveWindow(
     );
   }
 
-  const rows = slotStarts.map((slotStart) => ({ tableId, slotStart, reservationId }));
+  const rows = [...tableIds].sort().flatMap((tableId) =>
+    slotStarts.map((slotStart) => ({ tableId, slotStart, reservationId })),
+  );
 
   try {
-    await TableSlot.insertMany(rows, { ordered: false });
+    await TableSlot.insertMany(rows, { ordered: true });
     return { reserved: true };
   } catch (error) {
     await releaseWindow(reservationId);

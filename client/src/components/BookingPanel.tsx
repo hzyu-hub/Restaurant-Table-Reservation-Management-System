@@ -12,6 +12,16 @@ import ErrorBanner from './ErrorBanner.tsx';
 import SlotPicker from './SlotPicker.tsx';
 
 export const DEFAULT_PARTY_SIZE = 2;
+const MAX_STANDARD_PARTY_SIZE = 10;
+const MIN_CUSTOM_PARTY_SIZE = MAX_STANDARD_PARTY_SIZE + 1;
+const MAX_CUSTOM_PARTY_SIZE = 20;
+const CUSTOM_SIZE_DELAY_MS = 300;
+const NO_TABLE_PAIR = 'No table pair is available for this date and party size. Try another day or a smaller party.';
+
+function parseCustomPartySize(value: string): number | null {
+  const size = Number(value);
+  return Number.isInteger(size) && size >= MIN_CUSTOM_PARTY_SIZE && size <= MAX_CUSTOM_PARTY_SIZE ? size : null;
+}
 
 export interface AvailabilityPrefetch {
   readFresh: (date: string, partySize: number) => AvailabilityResponse | null;
@@ -27,11 +37,9 @@ export default function BookingPanel({ session, clock, prefetched, onExpired }: 
 }) {
   const initialAvailability = prefetched?.readFresh(clock.today, DEFAULT_PARTY_SIZE) ?? null;
   const [date, setDate] = useState(clock.today);
-  const [today, setToday] = useState(initialAvailability?.today ?? clock.today);
-  const [timeZone, setTimeZone] = useState(initialAvailability?.timezone ?? clock.timezone);
-  const [partySize, setPartySize] = useState(DEFAULT_PARTY_SIZE);
-  const [slots, setSlots] = useState<AvailabilitySlot[]>(initialAvailability?.slots ?? []);
-  const [duration, setDuration] = useState(initialAvailability?.durationMinutes ?? 90);
+  const [sizeOption, setSizeOption] = useState(String(DEFAULT_PARTY_SIZE));
+  const [customSize, setCustomSize] = useState('');
+  const [availability, setAvailability] = useState(initialAvailability);
   const [selected, setSelected] = useState<AvailabilitySlot | null>(null);
   const [loading, setLoading] = useState(initialAvailability === null);
   const [submitting, setSubmitting] = useState(false);
@@ -40,59 +48,84 @@ export default function BookingPanel({ session, clock, prefetched, onExpired }: 
   const [refresh, setRefresh] = useState(0);
   const alive = useRef(true);
   const pending = useRef(false);
+
+  const isCustomSize = sizeOption === 'custom';
+  const partySize = isCustomSize ? parseCustomPartySize(customSize) : Number(sizeOption);
+  const timeZone = availability?.timezone ?? clock.timezone;
+  const currentAvailability = availability?.date === date && availability.partySize === partySize ? availability : null;
+  const tablesPerReservation = currentAvailability?.tablesPerReservation;
+  const supportsRequestedSeating = isCustomSize ? tablesPerReservation === 2 : tablesPerReservation !== 2;
+  const matchingSlots = supportsRequestedSeating ? currentAvailability?.slots : undefined;
+  const selectedSlot = !loading && matchingSlots?.some((slot) => slot.available && slot.startTime === selected?.startTime)
+    ? selected
+    : null;
+
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    if (!date || reservation !== null) {
+    if (!date || partySize === null || reservation !== null) {
       setLoading(false);
       return;
     }
+
     if (refresh === 0) {
       const fresh = prefetched?.readFresh(date, partySize) ?? null;
       if (fresh !== null) {
-        setSlots(fresh.slots);
-        setToday(fresh.today);
-        setTimeZone(fresh.timezone);
-        setDuration(fresh.durationMinutes);
+        setAvailability(fresh);
         setLoading(false);
         return;
       }
     }
+
+    let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
-    setSlots([]);
     setSelected(null);
-    const pendingRequest = refresh === 0 ? (prefetched?.awaitInFlight(date, partySize) ?? null) : null;
-    const request = pendingRequest ?? fetchAvailability(date, partySize, controller.signal);
-    void request.then((result) => {
-      if (cancelled) return;
-      setSlots(result.slots);
-      setToday(result.today);
-      setTimeZone(result.timezone);
-      setDuration(result.durationMinutes);
-    }).catch((cause: unknown) => {
-      if (cancelled) return;
-      if (isExpired(cause)) { onExpired(); return; }
-      setError(friendlyError(cause));
-    }).finally(() => {
-      if (!cancelled) setLoading(false);
-    });
-    return () => { cancelled = true; controller.abort(); };
-  }, [date, partySize, refresh, reservation, onExpired, prefetched]);
+
+    const loadAvailability = () => {
+      const pendingRequest = refresh === 0 ? (prefetched?.awaitInFlight(date, partySize) ?? null) : null;
+      const request = pendingRequest ?? fetchAvailability(date, partySize, controller.signal);
+      void request.then((result) => {
+        if (!cancelled) setAvailability(result);
+      }).catch((cause: unknown) => {
+        if (cancelled) return;
+        setAvailability(null);
+        if (isExpired(cause)) { onExpired(); return; }
+        setError(isCustomSize && cause instanceof ApiRequestError && cause.code === 'INVALID_PARTY_SIZE'
+          ? NO_TABLE_PAIR
+          : friendlyError(cause));
+      }).finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    };
+    const timer = isCustomSize ? window.setTimeout(loadAvailability, CUSTOM_SIZE_DELAY_MS) : undefined;
+    if (!isCustomSize) loadAvailability();
+
+    return () => {
+      window.clearTimeout(timer);
+      cancelled = true;
+      controller.abort();
+    };
+  }, [date, isCustomSize, partySize, refresh, reservation, onExpired, prefetched]);
+
+  const resetSelection = () => {
+    setSelected(null);
+    setLoading(true);
+    setError(null);
+  };
 
   const submit = async (values: CustomerFormValues) => {
-    if (pending.current || selected === null || !date || loading) return;
+    if (pending.current || selectedSlot === null || !date || partySize === null) return;
     pending.current = true;
     setSubmitting(true);
     setError(null);
     try {
       const time = new Intl.DateTimeFormat('en-GB', {
         hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone,
-      }).format(new Date(selected.startTime));
+      }).format(new Date(selectedSlot.startTime));
       const created = await createReservation(session.token, {
         ...values, customerEmail: values.customerEmail || undefined, partySize, date, time,
       });
@@ -105,6 +138,7 @@ export default function BookingPanel({ session, clock, prefetched, onExpired }: 
       if (cause instanceof ApiRequestError && cause.status === 409) {
         prefetched?.invalidate();
         setSelected(null);
+        setLoading(true);
         setRefresh((value) => value + 1);
       }
     } finally {
@@ -117,41 +151,60 @@ export default function BookingPanel({ session, clock, prefetched, onExpired }: 
     onBookAnother={() => {
       prefetched?.invalidate();
       setReservation(null);
-      setSelected(null);
-      setError(null);
+      resetSelection();
     }} />;
 
   const profile = session.user;
   return (
     <>
-      <p className="booking-hours">Open daily 11:00 AM – 10:00 PM. Bookings last {duration} minutes.</p>
+      <p className="booking-hours">Open daily 11:00 AM – 10:00 PM. Bookings last {availability?.durationMinutes ?? 90} minutes.</p>
       {error !== null && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       <section className="controls" aria-label="Reservation date and party size">
         <label className="field"><span className="field__label">Date</span>
-          <input type="date" name="date" value={date} min={today} required disabled={submitting}
+          <input type="date" name="date" value={date} min={availability?.today ?? clock.today} required disabled={submitting}
             onChange={(event) => {
-              setDate(event.target.value); setSelected(null); setLoading(true); setError(null);
+              setDate(event.target.value);
+              resetSelection();
             }} /></label>
         <label className="field"><span className="field__label">Party size</span>
-          <select name="partySize" value={partySize} disabled={submitting} onChange={(event) => {
-            setPartySize(Number(event.target.value)); setSelected(null); setLoading(true); setError(null);
+          <select name="partySize" value={sizeOption} disabled={submitting} onChange={(event) => {
+            setSizeOption(event.target.value);
+            resetSelection();
           }}>
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((size) => (
+            {Array.from({ length: MAX_STANDARD_PARTY_SIZE }, (_, index) => index + 1).map((size) => (
               <option key={size} value={size}>{size} {size === 1 ? 'guest' : 'guests'}</option>
             ))}
+            <option value="custom">Custom</option>
           </select></label>
+        {isCustomSize && (
+          <label className="field">
+            <span className="field__label">Custom party size (11–20 guests)</span>
+            <input
+              type="number" name="customPartySize" min={MIN_CUSTOM_PARTY_SIZE} max={MAX_CUSTOM_PARTY_SIZE}
+              step={1} required value={customSize} disabled={submitting} aria-invalid={partySize === null}
+              onChange={(event) => {
+                const value = event.target.value;
+                setCustomSize(value);
+                if (parseCustomPartySize(value) !== partySize) resetSelection();
+              }}
+            />
+          </label>
+        )}
       </section>
-      <section className="availability" aria-labelledby="availability-title" aria-busy={loading}>
+      <section className="availability" aria-labelledby="availability-title" aria-busy={loading && !!date && partySize !== null}>
         <h2 id="availability-title">Pick a time</h2>
-        {loading ? <p className="slots-empty" role="status">Finding available times… This may take a moment.</p>
+        {partySize === null ? <p className="slots-empty" role="status">Enter a whole number from 11 to 20 to see available times.</p>
           : !date ? <p className="slots-empty">Choose a date to see available times.</p>
-          : <SlotPicker slots={slots} timeZone={timeZone} selectedStartTime={selected?.startTime ?? null}
+          : loading ? <p className="slots-empty" role="status">Finding available times… This may take a moment.</p>
+          : <SlotPicker slots={matchingSlots ?? []} timeZone={timeZone} selectedStartTime={selectedSlot?.startTime ?? null}
+            emptyMessage={isCustomSize && currentAvailability !== null ? NO_TABLE_PAIR : undefined}
+            requiresTablePair={isCustomSize}
             disabled={submitting} onSelect={(slot) => { setSelected(slot); setError(null); }} />}
-        {!loading && error !== null && <button type="button" className="ghost-button"
-          onClick={() => { prefetched?.invalidate(); setError(null); setRefresh((value) => value + 1); }}>Try again</button>}
+        {!loading && date && partySize !== null && error !== null && <button type="button" className="ghost-button"
+          onClick={() => { prefetched?.invalidate(); resetSelection(); setRefresh((value) => value + 1); }}>Try again</button>}
       </section>
-      <BookingForm selectedTimeLabel={selected === null ? null : formatRestaurantTime(selected.startTime, timeZone)}
-        partySize={partySize} submitting={submitting}
+      <BookingForm selectedTimeLabel={selectedSlot === null ? null : formatRestaurantTime(selectedSlot.startTime, timeZone)}
+        partySize={partySize} tablesPerReservation={tablesPerReservation} submitting={submitting}
         initialValues={profile.role === 'customer' ? {
           customerName: profile.name, customerPhone: profile.phone, customerEmail: profile.email ?? '',
         } : undefined}

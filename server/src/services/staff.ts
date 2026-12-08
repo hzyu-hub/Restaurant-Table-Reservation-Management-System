@@ -39,6 +39,7 @@ export interface StaffReservationView {
     label: string;
     capacity: number;
   };
+  tables: { label: string; capacity: number }[];
   startTime: string;
   endTime: string;
   status: string;
@@ -183,19 +184,24 @@ export async function listReservationsForDate(rawDate: unknown): Promise<StaffRe
 
 /** Shared, explicitly allowlisted representation for staff and owner responses. */
 export async function reservationViews(reservations: ReservationAttributes[]): Promise<StaffReservationView[]> {
-  const tables = await Table.find({
-    _id: { $in: reservations.map((reservation) => reservation.tableId) },
-  }).lean();
+  const tableIdsByReservation = reservations.map(({ tableId, additionalTableIds }) =>
+    [tableId, ...(additionalTableIds ?? [])],
+  );
+  const tables = await Table.find({ _id: { $in: tableIdsByReservation.flat() } }).lean();
   const tablesById = new Map(tables.map((table) => [String(table._id), table]));
-  return reservations.map((reservation) => {
-    const table = tablesById.get(String(reservation.tableId));
+  return reservations.map((reservation, index) => {
+    const bookedTables = tableIdsByReservation[index].map((tableId) => {
+      const table = tablesById.get(String(tableId));
+      return { label: table?.label ?? 'Unknown', capacity: table?.capacity ?? 0 };
+    });
     return {
       reference: reservation.reference,
       customerName: reservation.customerName,
       customerEmail: reservation.customerEmail ?? null,
       customerPhone: reservation.customerPhone,
       partySize: reservation.partySize,
-      table: { label: table?.label ?? 'Unknown', capacity: table?.capacity ?? 0 },
+      table: bookedTables[0],
+      tables: bookedTables,
       startTime: toIsoString(reservation.startTime),
       endTime: toIsoString(reservation.endTime),
       status: reservation.status,

@@ -4,8 +4,10 @@ interface SlotPickerProps {
   slots: AvailabilitySlot[];
   timeZone: string;
   selectedStartTime: string | null;
+  emptyMessage?: string | undefined;
   onSelect: (slot: AvailabilitySlot) => void;
   disabled: boolean;
+  requiresTablePair: boolean;
 }
 
 /** Formats an ISO instant as `h:mm AM/PM` in the restaurant's timezone. */
@@ -23,13 +25,15 @@ export default function SlotPicker({
   slots,
   timeZone,
   selectedStartTime,
+  emptyMessage,
   onSelect,
   disabled,
+  requiresTablePair,
 }: SlotPickerProps) {
   if (slots.length === 0) {
     return (
       <p className="slots-empty" role="status">
-        Choose a date and party size to see available times.
+        {emptyMessage ?? 'Choose a date and party size to see available times.'}
       </p>
     );
   }
@@ -50,7 +54,7 @@ export default function SlotPicker({
               aria-pressed={isSelected}
               title={
                 slot.available
-                  ? `${String(slot.tablesAvailable)} table(s) available`
+                  ? (requiresTablePair ? 'Table pair available' : `${slot.tablesAvailable} table(s) available`)
                   : 'Fully booked'
               }
               onClick={() => {
@@ -64,7 +68,7 @@ export default function SlotPicker({
       </div>
       {!anyAvailable && (
         <p className="slots-empty" role="status">
-          No tables left for this date. Try another day or a smaller party.
+          {emptyMessage ?? 'No tables left for this date. Try another day or a smaller party.'}
         </p>
       )}
     </div>
