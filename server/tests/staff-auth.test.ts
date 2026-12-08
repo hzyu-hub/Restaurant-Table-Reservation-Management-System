@@ -12,6 +12,8 @@ import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
+import { zonedWallClockToUtc } from '../src/lib/time.js';
+import { Reservation } from '../src/models/Reservation.js';
 import { StaffUser } from '../src/models/StaffUser.js';
 import { futureDateIso, reservationBody, seedTables } from './helpers.js';
 
@@ -54,6 +56,7 @@ interface StaffReservation {
 interface StaffListBody {
   date: string;
   timezone: string;
+  counts: { day: number; week: number; month: number; year: number };
   reservations: StaffReservation[];
 }
 
@@ -348,5 +351,82 @@ describe('GET /api/staff/reservations', () => {
 
     expect(response.status).toBe(400);
     expect(errorBody(response.body).error.code).toBe('INVALID_DATE');
+  });
+
+  it('returns active day, week, month, and year counts excluding cancelled and no-show bookings', async () => {
+    await seedStaff();
+    const [table] = await seedTables([4]);
+    const makeBooking = async (
+      reference: string,
+      dateIso: string,
+      minutes: number,
+      status: 'CONFIRMED' | 'SEATED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW',
+    ): Promise<void> => {
+      const startTime = zonedWallClockToUtc(dateIso, minutes);
+      const endTime = new Date(startTime.getTime() + 90 * 60_000);
+      await Reservation.create({
+        reference,
+        customerName: 'Guest',
+        customerPhone: '4165550100',
+        partySize: 2,
+        tableId: table._id,
+        startTime,
+        endTime,
+        status,
+      });
+    };
+
+    // Target date: Wednesday 2026-12-09 (week: Mon 2026-12-07 to Sun 2026-12-13)
+    await makeBooking('RDAY01', '2026-12-09', 12 * 60, 'CONFIRMED');
+    await makeBooking('RDAY02', '2026-12-09', 18 * 60, 'SEATED');
+    await makeBooking('RDAYCAN', '2026-12-09', 14 * 60, 'CANCELLED');
+    await makeBooking('RDAYNS', '2026-12-09', 16 * 60, 'NO_SHOW');
+    await makeBooking('RWEEK1', '2026-12-07', 12 * 60, 'COMPLETED');
+    await makeBooking('RWEEK2', '2026-12-13', 20 * 60 + 30, 'CONFIRMED');
+    await makeBooking('RMON01', '2026-12-20', 18 * 60, 'CONFIRMED');
+    await makeBooking('RYEAR1', '2026-06-15', 18 * 60, 'COMPLETED');
+    await makeBooking('ROTHYR', '2025-12-09', 18 * 60, 'COMPLETED');
+
+    const session = await login();
+    const response = await request(createApp())
+      .get('/api/staff/reservations')
+      .set('Authorization', `Bearer ${session.token}`)
+      .query({ date: '2026-12-09' });
+
+    expect(response.status).toBe(200);
+    const body = response.body as StaffListBody;
+    expect(body.counts).toEqual({ day: 2, week: 4, month: 5, year: 6 });
+  });
+
+  it('counts a Monday-to-Sunday week accurately across a year boundary', async () => {
+    await seedStaff();
+    const [table] = await seedTables([2]);
+    const insert = async (reference: string, dateIso: string): Promise<void> => {
+      const startTime = zonedWallClockToUtc(dateIso, 18 * 60);
+      await Reservation.create({
+        reference,
+        customerName: 'Guest',
+        customerPhone: '4165550101',
+        partySize: 2,
+        tableId: table._id,
+        startTime,
+        endTime: new Date(startTime.getTime() + 90 * 60_000),
+        status: 'CONFIRMED',
+      });
+    };
+
+    // 2027-01-01 is Friday; its Monday-to-Sunday week runs 2026-12-28 .. 2027-01-03.
+    await insert('RPREV1', '2026-12-29');
+    await insert('RNEW01', '2027-01-01');
+    await insert('RNEW02', '2027-01-10');
+
+    const session = await login();
+    const response = await request(createApp())
+      .get('/api/staff/reservations')
+      .set('Authorization', `Bearer ${session.token}`)
+      .query({ date: '2027-01-01' });
+
+    expect(response.status).toBe(200);
+    expect((response.body as StaffListBody).counts).toEqual({ day: 1, week: 2, month: 2, year: 2 });
   });
 });

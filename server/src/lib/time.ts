@@ -131,3 +131,47 @@ export function restaurantLocalDayRange(dateIso: string): { start: Date; end: Da
     end: zonedWallClockToUtc(nextDateIso, 0),
   };
 }
+
+function shiftLocalDate(dateIso: string, deltaDays: number): string {
+  const [yearText, monthText, dayText] = dateIso.split('-');
+  const shifted = new Date(
+    Date.UTC(Number(yearText), Number(monthText) - 1, Number(dayText) + deltaDays),
+  );
+  return shifted.toISOString().slice(0, 10);
+}
+
+/** UTC bounds `[start, end)` for the Monday-to-Sunday week containing `dateIso`. */
+export function restaurantLocalWeekRange(dateIso: string): { start: Date; end: Date } {
+  const [yearText, monthText, dayText] = dateIso.split('-');
+  const utcDay = new Date(Date.UTC(Number(yearText), Number(monthText) - 1, Number(dayText))).getUTCDay();
+  const daysSinceMonday = (utcDay + 6) % 7;
+  const mondayIso = shiftLocalDate(dateIso, -daysSinceMonday);
+  const nextMondayIso = shiftLocalDate(mondayIso, 7);
+  return {
+    start: zonedWallClockToUtc(mondayIso, 0),
+    end: zonedWallClockToUtc(nextMondayIso, 0),
+  };
+}
+
+/** UTC bounds `[start, end)` for the calendar month containing `dateIso`. */
+export function restaurantLocalMonthRange(dateIso: string): { start: Date; end: Date } {
+  const [yearText, monthText] = dateIso.split('-');
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const startIso = `${yearText}-${monthText}-01`;
+  const nextMonthDate = new Date(Date.UTC(year, month, 1));
+  const nextMonthIso = nextMonthDate.toISOString().slice(0, 10);
+  return {
+    start: zonedWallClockToUtc(startIso, 0),
+    end: zonedWallClockToUtc(nextMonthIso, 0),
+  };
+}
+
+/** UTC bounds `[start, end)` for the calendar year containing `dateIso`. */
+export function restaurantLocalYearRange(dateIso: string): { start: Date; end: Date } {
+  const year = Number(dateIso.slice(0, 4));
+  return {
+    start: zonedWallClockToUtc(`${year}-01-01`, 0),
+    end: zonedWallClockToUtc(`${year + 1}-01-01`, 0),
+  };
+}

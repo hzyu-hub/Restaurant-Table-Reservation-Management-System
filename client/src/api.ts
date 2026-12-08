@@ -278,9 +278,17 @@ export interface StaffReservation {
   status: ReservationStatus;
 }
 
+export interface StaffReservationCounts {
+  day: number;
+  week: number;
+  month: number;
+  year: number;
+}
+
 export interface StaffReservationList {
   date: string;
   timezone: string;
+  counts: StaffReservationCounts | null;
   reservations: StaffReservation[];
 }
 
@@ -359,6 +367,21 @@ function parseStaffReservation(value: unknown): StaffReservation {
   };
 }
 
+function parseStaffCounts(value: unknown): StaffReservationCounts | null {
+  if (value === undefined) {
+    return null;
+  }
+  if (!isRecord(value)) {
+    throw new Error('Malformed API response: "counts" is not an object.');
+  }
+  return {
+    day: readNumber(value, 'day'),
+    week: readNumber(value, 'week'),
+    month: readNumber(value, 'month'),
+    year: readNumber(value, 'year'),
+  };
+}
+
 function parseStaffList(value: unknown): StaffReservationList {
   if (!isRecord(value)) {
     throw new Error('Malformed API response: staff list is not an object.');
@@ -370,6 +393,7 @@ function parseStaffList(value: unknown): StaffReservationList {
   return {
     date: readString(value, 'date'),
     timezone: readString(value, 'timezone'),
+    counts: parseStaffCounts(value.counts),
     reservations: rawReservations.map(parseStaffReservation),
   };
 }

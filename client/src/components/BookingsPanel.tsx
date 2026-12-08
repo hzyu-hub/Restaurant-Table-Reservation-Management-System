@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   cancelCustomerReservation, fetchCustomerReservations, fetchServerClock,
   fetchStaffReservations, updateReservationStatus,
-  type AccountSession, type ReservationStatus, type ServerClock, type StaffReservation,
+  type AccountSession, type ReservationStatus, type ServerClock,
+  type StaffReservation, type StaffReservationCounts,
 } from '../api.ts';
 import { friendlyError, isExpired } from '../errors.ts';
 import CustomerBookings from './CustomerBookings.tsx';
@@ -19,6 +20,7 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
   const [date, setDate] = useState(clock.today);
   const [timeZone, setTimeZone] = useState(clock.timezone);
   const [reservations, setReservations] = useState<StaffReservation[]>([]);
+  const [counts, setCounts] = useState<StaffReservationCounts | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingReference, setPendingReference] = useState<string | null>(null);
@@ -38,6 +40,7 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
     const version = ++requestVersion.current;
     setLoading(true);
     setReservations([]);
+    if (!customer) setCounts(null);
     if (!customer && !date && !jumpToToday) { setLoading(false); return; }
     void (async () => {
       try {
@@ -54,6 +57,7 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
           if (cancelled || version !== requestVersion.current) return;
           if (jumpToToday) { setDate(target); setJumpToToday(false); }
           setReservations(result.reservations);
+          setCounts(result.counts);
           setTimeZone(result.timezone);
         }
       } catch (cause: unknown) {
@@ -73,6 +77,7 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
     const version = ++requestVersion.current;
     setPendingReference(reference);
     setError(null);
+    const previousStatus = reservations.find((item) => item.reference === reference)?.status;
     try {
       const updated = customer
         ? await cancelCustomerReservation(session.token, reference)
@@ -80,6 +85,16 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
       if (!alive.current || version !== requestVersion.current) return;
       onReservationChanged?.();
       setReservations((items) => items.map((item) => item.reference === reference ? updated : item));
+      const wasCounted = previousStatus === 'CONFIRMED' || previousStatus === 'SEATED' || previousStatus === 'COMPLETED';
+      const stillCounted = updated.status === 'CONFIRMED' || updated.status === 'SEATED' || updated.status === 'COMPLETED';
+      if (!customer && wasCounted && !stillCounted) {
+        setCounts((current) => current === null ? null : {
+          day: Math.max(0, current.day - 1),
+          week: Math.max(0, current.week - 1),
+          month: Math.max(0, current.month - 1),
+          year: Math.max(0, current.year - 1),
+        });
+      }
     } catch (cause: unknown) {
       if (!alive.current || version !== requestVersion.current) return;
       if (isExpired(cause)) { onExpired(); return; }
@@ -99,11 +114,11 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
       {customer ? <CustomerBookings reservations={reservations} timeZone={timeZone} loading={loading}
         pendingReference={pendingReference} onRefresh={reload}
         onCancel={(reference) => { void changeStatus(reference, 'CANCELLED'); }} /> : (
-        <StaffDashboard date={date} minDate={null} timeZone={timeZone} reservations={reservations}
+        <StaffDashboard date={date} minDate={null} timeZone={timeZone} counts={counts} reservations={reservations}
           loading={loading} pendingReference={pendingReference}
           onDateChange={(nextDate) => {
             requestVersion.current += 1;
-            setDate(nextDate); setReservations([]); setLoading(Boolean(nextDate)); setError(null);
+            setDate(nextDate); setReservations([]); setCounts(null); setLoading(Boolean(nextDate)); setError(null);
           }}
           onToday={() => { setError(null); setJumpToToday(true); setRefresh((value) => value + 1); }}
           onRefresh={reload} onStatusChange={(reference, status) => { void changeStatus(reference, status); }} />
