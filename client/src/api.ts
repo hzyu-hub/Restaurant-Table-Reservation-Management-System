@@ -278,17 +278,19 @@ export interface StaffReservation {
   status: ReservationStatus;
 }
 
-export interface StaffReservationCounts {
-  day: number;
-  week: number;
-  month: number;
-  year: number;
+export type StaffTrendPeriod = 'day' | 'week' | 'month' | 'year';
+
+export interface StaffTrendBucket {
+  start: string;
+  count: number;
 }
+
+export type StaffReservationTrend = Record<StaffTrendPeriod, StaffTrendBucket[]>;
 
 export interface StaffReservationList {
   date: string;
   timezone: string;
-  counts: StaffReservationCounts | null;
+  trend: StaffReservationTrend | null;
   reservations: StaffReservation[];
 }
 
@@ -367,19 +369,30 @@ function parseStaffReservation(value: unknown): StaffReservation {
   };
 }
 
-function parseStaffCounts(value: unknown): StaffReservationCounts | null {
-  if (value === undefined) {
-    return null;
+function parseTrendBuckets(value: unknown, label: RegExp, length: number, maxLength = length): StaffTrendBucket[] | null {
+  if (!Array.isArray(value) || value.length < length || value.length > maxLength) return null;
+
+  const buckets: StaffTrendBucket[] = [];
+  let previous = '';
+  for (const bucket of value) {
+    if (!isRecord(bucket)) return null;
+    const { start, count } = bucket;
+    if (typeof start !== 'string' || !label.test(start) || start <= previous ||
+        typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) return null;
+    buckets.push({ start, count });
+    previous = start;
   }
-  if (!isRecord(value)) {
-    throw new Error('Malformed API response: "counts" is not an object.');
-  }
-  return {
-    day: readNumber(value, 'day'),
-    week: readNumber(value, 'week'),
-    month: readNumber(value, 'month'),
-    year: readNumber(value, 'year'),
-  };
+  return buckets;
+}
+
+function parseStaffTrend(value: unknown): StaffReservationTrend | null {
+  if (!isRecord(value)) return null;
+  const date = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+  const day = parseTrendBuckets(value.day, /^(?:[01]\d|2[0-3]):00$/, 24);
+  const week = parseTrendBuckets(value.week, date, 7);
+  const month = parseTrendBuckets(value.month, date, 28, 31);
+  const year = parseTrendBuckets(value.year, /^\d{4}-(?:0[1-9]|1[0-2])$/, 12);
+  return day && week && month && year ? { day, week, month, year } : null;
 }
 
 function parseStaffList(value: unknown): StaffReservationList {
@@ -393,7 +406,7 @@ function parseStaffList(value: unknown): StaffReservationList {
   return {
     date: readString(value, 'date'),
     timezone: readString(value, 'timezone'),
-    counts: parseStaffCounts(value.counts),
+    trend: parseStaffTrend(value.trend),
     reservations: rawReservations.map(parseStaffReservation),
   };
 }

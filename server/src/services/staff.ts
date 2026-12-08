@@ -5,6 +5,7 @@
  * imports the `TableSlot` model.
  */
 import mongoose from 'mongoose';
+import { formatInTimeZone } from 'date-fns-tz';
 import {
   COUNTED_RESERVATION_STATUSES,
   RESERVATION_STATUSES,
@@ -16,10 +17,12 @@ import {
 import { ApiError } from '../lib/http.js';
 import { releaseWindow } from '../lib/slots.js';
 import {
+  minutesToClock,
   restaurantLocalDayRange,
   restaurantLocalMonthRange,
   restaurantLocalWeekRange,
   restaurantLocalYearRange,
+  shiftLocalDate,
   toIsoString,
 } from '../lib/time.js';
 import { parseDate } from '../lib/validation.js';
@@ -48,29 +51,49 @@ export interface StaffReservationCounts {
   year: number;
 }
 
+interface StaffReservationBucket {
+  start: string;
+  count: number;
+}
+
+type StaffReservationTrend = Record<keyof StaffReservationCounts, StaffReservationBucket[]>;
+
 export interface StaffReservationList {
   date: string;
   timezone: string;
   counts: StaffReservationCounts;
+  trend: StaffReservationTrend;
   reservations: StaffReservationView[];
 }
 
-function inRangeCond(start: Date, end: Date): Record<string, unknown> {
-  return {
-    $cond: [{ $and: [{ $gte: ['$startTime', start] }, { $lt: ['$startTime', end] }] }, 1, 0],
-  };
+function dailyBuckets(
+  range: ReturnType<typeof restaurantLocalDayRange>,
+  counts: ReadonlyMap<string, number>,
+): StaffReservationBucket[] {
+  const start = formatInTimeZone(range.start, RESTAURANT_TIMEZONE, 'yyyy-MM-dd');
+  const end = formatInTimeZone(range.end, RESTAURANT_TIMEZONE, 'yyyy-MM-dd');
+  const buckets: StaffReservationBucket[] = [];
+  for (let date = start; date < end; date = shiftLocalDate(date, 1)) {
+    buckets.push({ start: date, count: counts.get(date) ?? 0 });
+  }
+  return buckets;
 }
 
-/** Counts active/completed bookings for the day, week (Mon-Sun), month, and year of `date`. */
-async function countReservationsByPeriod(date: string): Promise<StaffReservationCounts> {
-  const dayRange = restaurantLocalDayRange(date);
+function sumBuckets(buckets: StaffReservationBucket[]): number {
+  return buckets.reduce((total, bucket) => total + bucket.count, 0);
+}
+
+async function summarizeReservationsByPeriod(
+  date: string,
+  dayRange: ReturnType<typeof restaurantLocalDayRange>,
+): Promise<Pick<StaffReservationList, 'counts' | 'trend'>> {
   const weekRange = restaurantLocalWeekRange(date);
   const monthRange = restaurantLocalMonthRange(date);
   const yearRange = restaurantLocalYearRange(date);
   const queryStart = weekRange.start < yearRange.start ? weekRange.start : yearRange.start;
   const queryEnd = weekRange.end > yearRange.end ? weekRange.end : yearRange.end;
 
-  const [summary] = await Reservation.aggregate<StaffReservationCounts>([
+  const [summary] = await Reservation.aggregate<{ groups: { start: string; count: number }[] }>([
     {
       $match: {
         startTime: { $gte: queryStart, $lt: queryEnd },
@@ -79,41 +102,81 @@ async function countReservationsByPeriod(date: string): Promise<StaffReservation
     },
     {
       $group: {
-        _id: null,
-        day: { $sum: inRangeCond(dayRange.start, dayRange.end) },
-        week: { $sum: inRangeCond(weekRange.start, weekRange.end) },
-        month: { $sum: inRangeCond(monthRange.start, monthRange.end) },
-        year: { $sum: inRangeCond(yearRange.start, yearRange.end) },
+        _id: {
+          $dateToString: {
+            date: '$startTime',
+            timezone: RESTAURANT_TIMEZONE,
+            format: {
+              $cond: [
+                { $and: [{ $gte: ['$startTime', dayRange.start] }, { $lt: ['$startTime', dayRange.end] }] },
+                '%Y-%m-%dT%H:00',
+                '%Y-%m-%d',
+              ],
+            },
+          },
+        },
+        count: { $sum: 1 },
       },
     },
+    // The bounded set of groups fits in one result document, avoiding cursor getMore calls.
+    { $group: { _id: null, groups: { $push: { start: '$_id', count: '$count' } } } },
   ]);
 
+  const hourlyCounts = new Map<string, number>();
+  const dailyCounts = new Map<string, number>();
+  const monthlyCounts = new Map<string, number>();
+  for (const { start, count } of summary?.groups ?? []) {
+    const [localDate, hour] = start.split('T');
+    if (hour !== undefined) {
+      hourlyCounts.set(hour, count);
+    }
+    dailyCounts.set(localDate, (dailyCounts.get(localDate) ?? 0) + count);
+    const month = localDate.slice(0, 7);
+    monthlyCounts.set(month, (monthlyCounts.get(month) ?? 0) + count);
+  }
+
+  const year = date.slice(0, 4);
+  const trend: StaffReservationTrend = {
+    day: Array.from({ length: 24 }, (_, hour) => {
+      const start = minutesToClock(hour * 60);
+      return { start, count: hourlyCounts.get(start) ?? 0 };
+    }),
+    week: dailyBuckets(weekRange, dailyCounts),
+    month: dailyBuckets(monthRange, dailyCounts),
+    year: Array.from({ length: 12 }, (_, index) => {
+      const start = `${year}-${String(index + 1).padStart(2, '0')}`;
+      return { start, count: monthlyCounts.get(start) ?? 0 };
+    }),
+  };
   return {
-    day: summary?.day ?? 0,
-    week: summary?.week ?? 0,
-    month: summary?.month ?? 0,
-    year: summary?.year ?? 0,
+    counts: {
+      day: sumBuckets(trend.day),
+      week: sumBuckets(trend.week),
+      month: sumBuckets(trend.month),
+      year: sumBuckets(trend.year),
+    },
+    trend,
   };
 }
 
 /** Lists reservations whose start falls on one restaurant-local date. */
 export async function listReservationsForDate(rawDate: unknown): Promise<StaffReservationList> {
   const date = parseDate(rawDate);
-  const { start: dayStart, end: dayEnd } = restaurantLocalDayRange(date);
+  const dayRange = restaurantLocalDayRange(date);
 
-  const [reservations, counts] = await Promise.all([
+  const [reservations, summary] = await Promise.all([
     Reservation.find({
-      startTime: { $gte: dayStart, $lt: dayEnd },
+      startTime: { $gte: dayRange.start, $lt: dayRange.end },
     })
       .sort({ startTime: 1, reference: 1 })
       .lean(),
-    countReservationsByPeriod(date),
+    summarizeReservationsByPeriod(date, dayRange),
   ]);
 
   return {
     date,
     timezone: RESTAURANT_TIMEZONE,
-    counts,
+    ...summary,
     reservations: await reservationViews(reservations),
   };
 }

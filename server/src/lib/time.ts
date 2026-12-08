@@ -132,7 +132,8 @@ export function restaurantLocalDayRange(dateIso: string): { start: Date; end: Da
   };
 }
 
-function shiftLocalDate(dateIso: string, deltaDays: number): string {
+/** Shifts a calendar date independently of timezones and DST. */
+export function shiftLocalDate(dateIso: string, deltaDays: number): string {
   const [yearText, monthText, dayText] = dateIso.split('-');
   const shifted = new Date(
     Date.UTC(Number(yearText), Number(monthText) - 1, Number(dayText) + deltaDays),

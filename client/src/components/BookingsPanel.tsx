@@ -3,7 +3,7 @@ import {
   cancelCustomerReservation, fetchCustomerReservations, fetchServerClock,
   fetchStaffReservations, updateReservationStatus,
   type AccountSession, type ReservationStatus, type ServerClock,
-  type StaffReservation, type StaffReservationCounts,
+  type StaffReservation, type StaffReservationTrend,
 } from '../api.ts';
 import { friendlyError, isExpired } from '../errors.ts';
 import CustomerBookings from './CustomerBookings.tsx';
@@ -20,7 +20,7 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
   const [date, setDate] = useState(clock.today);
   const [timeZone, setTimeZone] = useState(clock.timezone);
   const [reservations, setReservations] = useState<StaffReservation[]>([]);
-  const [counts, setCounts] = useState<StaffReservationCounts | null>(null);
+  const [trend, setTrend] = useState<StaffReservationTrend | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingReference, setPendingReference] = useState<string | null>(null);
@@ -40,7 +40,7 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
     const version = ++requestVersion.current;
     setLoading(true);
     setReservations([]);
-    if (!customer) setCounts(null);
+    if (!customer) setTrend(null);
     if (!customer && !date && !jumpToToday) { setLoading(false); return; }
     void (async () => {
       try {
@@ -50,22 +50,27 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
           setReservations(result.reservations);
           setTimeZone(result.timezone);
         } else {
-          // Refresh Today from the restaurant clock, including across midnight.
-          const target = jumpToToday ? (await fetchServerClock(controller.signal)).today : date;
+          if (jumpToToday) {
+            // Resolve Today from the restaurant clock, including across midnight.
+            const target = (await fetchServerClock(controller.signal)).today;
+            if (cancelled || version !== requestVersion.current) return;
+            setDate(target);
+            setJumpToToday(false);
+            return;
+          }
+          const result = await fetchStaffReservations(session.token, date, controller.signal);
           if (cancelled || version !== requestVersion.current) return;
-          const result = await fetchStaffReservations(session.token, target, controller.signal);
-          if (cancelled || version !== requestVersion.current) return;
-          if (jumpToToday) { setDate(target); setJumpToToday(false); }
           setReservations(result.reservations);
-          setCounts(result.counts);
+          setTrend(result.trend);
           setTimeZone(result.timezone);
         }
       } catch (cause: unknown) {
         if (cancelled || version !== requestVersion.current) return;
         if (isExpired(cause)) { onExpired(); return; }
         setError(friendlyError(cause));
+        if (jumpToToday) setLoading(false);
       } finally {
-        if (!cancelled && version === requestVersion.current) setLoading(false);
+        if (!cancelled && version === requestVersion.current && !jumpToToday) setLoading(false);
       }
     })();
     return () => { cancelled = true; controller.abort(); };
@@ -77,7 +82,6 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
     const version = ++requestVersion.current;
     setPendingReference(reference);
     setError(null);
-    const previousStatus = reservations.find((item) => item.reference === reference)?.status;
     try {
       const updated = customer
         ? await cancelCustomerReservation(session.token, reference)
@@ -85,15 +89,8 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
       if (!alive.current || version !== requestVersion.current) return;
       onReservationChanged?.();
       setReservations((items) => items.map((item) => item.reference === reference ? updated : item));
-      const wasCounted = previousStatus === 'CONFIRMED' || previousStatus === 'SEATED' || previousStatus === 'COMPLETED';
-      const stillCounted = updated.status === 'CONFIRMED' || updated.status === 'SEATED' || updated.status === 'COMPLETED';
-      if (!customer && wasCounted && !stillCounted) {
-        setCounts((current) => current === null ? null : {
-          day: Math.max(0, current.day - 1),
-          week: Math.max(0, current.week - 1),
-          month: Math.max(0, current.month - 1),
-          year: Math.max(0, current.year - 1),
-        });
+      if (!customer && (updated.status === 'CANCELLED' || updated.status === 'NO_SHOW')) {
+        setRefresh((value) => value + 1);
       }
     } catch (cause: unknown) {
       if (!alive.current || version !== requestVersion.current) return;
@@ -107,20 +104,36 @@ export default function BookingsPanel({ session, clock, onExpired, onReservation
     }
   };
 
-  const reload = () => { setError(null); setRefresh((value) => value + 1); };
+  const reload = () => {
+    requestVersion.current += 1;
+    setError(null);
+    setJumpToToday(false);
+    setRefresh((value) => value + 1);
+  };
   return (
     <>
       {error !== null && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       {customer ? <CustomerBookings reservations={reservations} timeZone={timeZone} loading={loading}
         pendingReference={pendingReference} onRefresh={reload}
         onCancel={(reference) => { void changeStatus(reference, 'CANCELLED'); }} /> : (
-        <StaffDashboard date={date} minDate={null} timeZone={timeZone} counts={counts} reservations={reservations}
+        <StaffDashboard date={date} minDate={null} timeZone={timeZone} trend={trend} reservations={reservations}
           loading={loading} pendingReference={pendingReference}
           onDateChange={(nextDate) => {
+            if (nextDate === date && !jumpToToday) return;
             requestVersion.current += 1;
-            setDate(nextDate); setReservations([]); setCounts(null); setLoading(Boolean(nextDate)); setError(null);
+            setJumpToToday(false);
+            setDate(nextDate);
+            setReservations([]);
+            setTrend(null);
+            setLoading(Boolean(nextDate));
+            setError(null);
           }}
-          onToday={() => { setError(null); setJumpToToday(true); setRefresh((value) => value + 1); }}
+          onToday={() => {
+            requestVersion.current += 1;
+            setError(null);
+            setJumpToToday(true);
+            setRefresh((value) => value + 1);
+          }}
           onRefresh={reload} onStatusChange={(reference, status) => { void changeStatus(reference, status); }} />
       )}
     </>

@@ -442,40 +442,70 @@ select:focus-visible {
   margin-bottom: 1.25rem;
 }
 
-.dashboard__counts {
-  margin: 0 0 1.25rem;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.booking-trend {
+  min-width: 0;
+  margin-top: 1.5rem;
+  padding: clamp(0.75rem, 2vw, 1.25rem);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: #fcfbfa;
-  overflow: hidden;
 }
 
-.dashboard__count {
-  padding: 0.7rem 0.9rem;
-  min-width: 0;
+.booking-trend__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.5rem;
 }
 
-.dashboard__count + .dashboard__count {
-  border-left: 1px solid var(--line);
+.booking-trend__header h3 {
+  margin: 0;
+  font-size: 1rem;
 }
 
-.dashboard__count dt {
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+.booking-trend__periods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.booking-trend .booking-trend__period[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+
+.booking-trend__caption,
+.booking-trend__message {
+  margin: 0.35rem 0;
   color: var(--ink-soft);
+  font-size: 0.875rem;
 }
 
-.dashboard__count dd {
-  margin: 0.15rem 0 0;
-  font-size: 1.25rem;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
+.booking-trend__plot {
+  overflow-x: auto;
+  container-type: inline-size;
 }
+
+.booking-trend__svg {
+  display: block;
+  width: 100%;
+  min-width: 16rem;
+  fill: var(--ink-soft);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 24rem) {
+  .booking-trend__svg { font-size: 18px; }
+}
+
+.booking-trend__unit { font-weight: 600; }
+.booking-trend__grid { stroke: var(--line); }
+.booking-trend__baseline { stroke: var(--ink-soft); }
+.booking-trend__bar { fill: var(--accent); }
 
 .dashboard__session {
   display: flex;
@@ -698,7 +728,7 @@ select:focus-visible {
 }
 .account-app .reservation,
 .account-app .confirmation__details,
-.account-app .dashboard__counts {
+.account-app .booking-trend {
   background: rgb(255 255 255 / 90%);
   border-color: rgb(120 92 68 / 20%);
 }
@@ -780,10 +810,6 @@ input, select { min-width: 0; width: 100%; }
   .account-content { padding: 1rem 0.75rem; }
   .controls, .confirmation__details { grid-template-columns: minmax(0, 1fr); }
   .dashboard__bar { align-items: stretch; }
-  .dashboard__counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dashboard__count + .dashboard__count { border-left: 0; }
-  .dashboard__count:nth-child(even) { border-left: 1px solid var(--line); }
-  .dashboard__count:nth-child(n + 3) { border-top: 1px solid var(--line); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
