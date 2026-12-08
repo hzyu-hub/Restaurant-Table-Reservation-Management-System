@@ -442,6 +442,41 @@ select:focus-visible {
   margin-bottom: 1.25rem;
 }
 
+.dashboard__counts {
+  margin: 0 0 1.25rem;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #fcfbfa;
+  overflow: hidden;
+}
+
+.dashboard__count {
+  padding: 0.7rem 0.9rem;
+  min-width: 0;
+}
+
+.dashboard__count + .dashboard__count {
+  border-left: 1px solid var(--line);
+}
+
+.dashboard__count dt {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+}
+
+.dashboard__count dd {
+  margin: 0.15rem 0 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
 .dashboard__session {
   display: flex;
   align-items: center;
@@ -662,7 +697,8 @@ select:focus-visible {
   box-shadow: 0 4px 14px rgb(47 32 21 / 12%), 0 20px 56px rgb(47 32 21 / 20%);
 }
 .account-app .reservation,
-.account-app .confirmation__details {
+.account-app .confirmation__details,
+.account-app .dashboard__counts {
   background: rgb(255 255 255 / 90%);
   border-color: rgb(120 92 68 / 20%);
 }
@@ -744,6 +780,10 @@ input, select { min-width: 0; width: 100%; }
   .account-content { padding: 1rem 0.75rem; }
   .controls, .confirmation__details { grid-template-columns: minmax(0, 1fr); }
   .dashboard__bar { align-items: stretch; }
+  .dashboard__counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard__count + .dashboard__count { border-left: 0; }
+  .dashboard__count:nth-child(even) { border-left: 1px solid var(--line); }
+  .dashboard__count:nth-child(n + 3) { border-top: 1px solid var(--line); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }

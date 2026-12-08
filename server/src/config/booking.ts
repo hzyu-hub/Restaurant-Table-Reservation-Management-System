@@ -97,6 +97,13 @@ export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
  */
 export const BLOCKING_STATUSES: readonly ReservationStatus[] = ['CONFIRMED', 'SEATED'];
 
+/** Statuses counted in staff reservation totals (excludes cancellations and no-shows). */
+export const COUNTED_RESERVATION_STATUSES: readonly ReservationStatus[] = [
+  'CONFIRMED',
+  'SEATED',
+  'COMPLETED',
+];
+
 /**
  * The legal status transitions (US4: "invalid transitions are rejected").
  *

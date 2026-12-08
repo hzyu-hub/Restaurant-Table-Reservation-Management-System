@@ -1,10 +1,11 @@
-import type { ReservationStatus, StaffReservation } from '../api.ts';
+import type { ReservationStatus, StaffReservation, StaffReservationCounts } from '../api.ts';
 import { NEXT_STATUSES, formatRestaurantTime, statusActionLabel } from '../staff.ts';
 
 interface StaffDashboardProps {
   date: string;
   minDate: string | null;
   timeZone: string;
+  counts: StaffReservationCounts | null;
   reservations: StaffReservation[];
   loading: boolean;
   pendingReference: string | null;
@@ -19,6 +20,7 @@ export default function StaffDashboard({
   date,
   minDate,
   timeZone,
+  counts,
   reservations,
   loading,
   pendingReference,
@@ -27,6 +29,13 @@ export default function StaffDashboard({
   onToday,
   onRefresh,
 }: StaffDashboardProps) {
+  const summaryItems = [
+    { label: 'Day', value: counts?.day },
+    { label: 'Week', value: counts?.week },
+    { label: 'Month', value: counts?.month },
+    { label: 'Year', value: counts?.year },
+  ] as const;
+  const showSummary = Boolean(date) && (loading || counts !== null);
   return (
     <section className="dashboard">
       <div className="dashboard__bar">
@@ -50,6 +59,17 @@ export default function StaffDashboard({
             disabled={loading || pendingReference !== null}>Refresh</button>
         </div>
       </div>
+
+      {showSummary && (
+        <dl className="dashboard__counts" aria-label="Active reservation counts">
+          {summaryItems.map(({ label, value }) => (
+            <div key={label} className="dashboard__count">
+              <dt>{label}</dt>
+              <dd>{loading || value === undefined ? '…' : value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
 
       {loading ? (
         <p className="slots-empty" role="status">

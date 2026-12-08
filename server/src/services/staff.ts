@@ -6,6 +6,7 @@
  */
 import mongoose from 'mongoose';
 import {
+  COUNTED_RESERVATION_STATUSES,
   RESERVATION_STATUSES,
   RESTAURANT_TIMEZONE,
   holdsCapacity,
@@ -14,7 +15,13 @@ import {
 } from '../config/booking.js';
 import { ApiError } from '../lib/http.js';
 import { releaseWindow } from '../lib/slots.js';
-import { restaurantLocalDayRange, toIsoString } from '../lib/time.js';
+import {
+  restaurantLocalDayRange,
+  restaurantLocalMonthRange,
+  restaurantLocalWeekRange,
+  restaurantLocalYearRange,
+  toIsoString,
+} from '../lib/time.js';
 import { parseDate } from '../lib/validation.js';
 import { Reservation, type ReservationAttributes } from '../models/Reservation.js';
 import { Table } from '../models/Table.js';
@@ -34,10 +41,59 @@ export interface StaffReservationView {
   status: string;
 }
 
+export interface StaffReservationCounts {
+  day: number;
+  week: number;
+  month: number;
+  year: number;
+}
+
 export interface StaffReservationList {
   date: string;
   timezone: string;
+  counts: StaffReservationCounts;
   reservations: StaffReservationView[];
+}
+
+function inRangeCond(start: Date, end: Date): Record<string, unknown> {
+  return {
+    $cond: [{ $and: [{ $gte: ['$startTime', start] }, { $lt: ['$startTime', end] }] }, 1, 0],
+  };
+}
+
+/** Counts active/completed bookings for the day, week (Mon-Sun), month, and year of `date`. */
+async function countReservationsByPeriod(date: string): Promise<StaffReservationCounts> {
+  const dayRange = restaurantLocalDayRange(date);
+  const weekRange = restaurantLocalWeekRange(date);
+  const monthRange = restaurantLocalMonthRange(date);
+  const yearRange = restaurantLocalYearRange(date);
+  const queryStart = weekRange.start < yearRange.start ? weekRange.start : yearRange.start;
+  const queryEnd = weekRange.end > yearRange.end ? weekRange.end : yearRange.end;
+
+  const [summary] = await Reservation.aggregate<StaffReservationCounts>([
+    {
+      $match: {
+        startTime: { $gte: queryStart, $lt: queryEnd },
+        status: { $in: [...COUNTED_RESERVATION_STATUSES] },
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        day: { $sum: inRangeCond(dayRange.start, dayRange.end) },
+        week: { $sum: inRangeCond(weekRange.start, weekRange.end) },
+        month: { $sum: inRangeCond(monthRange.start, monthRange.end) },
+        year: { $sum: inRangeCond(yearRange.start, yearRange.end) },
+      },
+    },
+  ]);
+
+  return {
+    day: summary?.day ?? 0,
+    week: summary?.week ?? 0,
+    month: summary?.month ?? 0,
+    year: summary?.year ?? 0,
+  };
 }
 
 /** Lists reservations whose start falls on one restaurant-local date. */
@@ -45,15 +101,19 @@ export async function listReservationsForDate(rawDate: unknown): Promise<StaffRe
   const date = parseDate(rawDate);
   const { start: dayStart, end: dayEnd } = restaurantLocalDayRange(date);
 
-  const reservations = await Reservation.find({
-    startTime: { $gte: dayStart, $lt: dayEnd },
-  })
-    .sort({ startTime: 1, reference: 1 })
-    .lean();
+  const [reservations, counts] = await Promise.all([
+    Reservation.find({
+      startTime: { $gte: dayStart, $lt: dayEnd },
+    })
+      .sort({ startTime: 1, reference: 1 })
+      .lean(),
+    countReservationsByPeriod(date),
+  ]);
 
   return {
     date,
     timezone: RESTAURANT_TIMEZONE,
+    counts,
     reservations: await reservationViews(reservations),
   };
 }
