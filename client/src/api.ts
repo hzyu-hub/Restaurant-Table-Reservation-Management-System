@@ -247,6 +247,7 @@ export interface AccountSession {
   token: string;
   tokenType: 'Bearer';
   expiresInSeconds: number;
+  clock?: ServerClock;
   user: AccountProfile;
 }
 
@@ -310,10 +311,14 @@ function parseAccountSession(value: unknown): AccountSession {
   if (email !== null && typeof email !== 'string') {
     throw new Error('Malformed API response: email is not a string or null.');
   }
+  const clock = typeof value.today === 'string' && typeof value.timezone === 'string'
+    ? { today: value.today, timezone: value.timezone }
+    : undefined;
   return {
     token: readString(value, 'token'),
     tokenType: value.tokenType,
     expiresInSeconds: readNumber(value, 'expiresInSeconds'),
+    ...(clock !== undefined ? { clock } : {}),
     user: {
       id: readString(value.user, 'id'),
       username: readString(value.user, 'username'),

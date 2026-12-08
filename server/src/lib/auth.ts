@@ -1,12 +1,23 @@
 /** Shared account authentication using signed bearer tokens, never cookies. */
+import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { RESTAURANT_TIMEZONE } from '../config/booking.js';
 import { ApiError } from './http.js';
 import { StaffUser, type StaffUserDocument } from '../models/StaffUser.js';
+import { todayInRestaurantTimezone } from './time.js';
 import { parseCustomerName, parseCustomerPhone, parseOptionalEmail } from './validation.js';
 
 export const STAFF_TOKEN_TTL_SECONDS = 8 * 60 * 60;
-const DUMMY_PASSWORD_HASH = '$2b$10$CwTycUXWue0Thq9StjUM0uJ8i6r3fXq4n0h1p2q3r4s5t6u7v8w9u';
+const SCRYPT_PREFIX = 'scrypt';
+const SCRYPT_N = 16384;
+const SCRYPT_R = 8;
+const SCRYPT_P = 1;
+const SCRYPT_SALT_BYTES = 16;
+const SCRYPT_KEY_BYTES = 64;
+const SCRYPT_MAXMEM = 32 * 1024 * 1024;
+const DUMMY_PASSWORD_HASH =
+  'scrypt$16384$8$1$5bEI1R6Lm/UR3m013JMXzw==$p+HQDVeQ7yOCLRJR+7/aSwLgvJGQoBTAIZosDmCIaNuPUvlOW/cy8l1fc50gDm2faOUZJeiCyk4QEs28xYXeBQ==';
 const INVALID_LOGIN_MESSAGE = 'The username or password is incorrect.';
 
 export type AccountRole = 'customer' | 'staff' | 'admin';
@@ -28,8 +39,76 @@ export interface AccountSession {
   token: string;
   tokenType: 'Bearer';
   expiresInSeconds: number;
+  today: string;
+  timezone: string;
   user: AccountProfile;
   staff?: AuthenticatedStaff;
+}
+
+function deriveScryptKey(
+  password: string,
+  salt: Buffer,
+  keyLength: number,
+  cost: { N: number; r: number; p: number },
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scryptCallback(password, salt, keyLength, { ...cost, maxmem: SCRYPT_MAXMEM }, (error, derivedKey) => {
+      if (error !== null) {
+        reject(error);
+        return;
+      }
+      resolve(derivedKey);
+    });
+  });
+}
+
+/** Hashes a password with Node's native OpenSSL scrypt implementation. */
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(SCRYPT_SALT_BYTES);
+  const derived = await deriveScryptKey(password, salt, SCRYPT_KEY_BYTES, {
+    N: SCRYPT_N,
+    r: SCRYPT_R,
+    p: SCRYPT_P,
+  });
+  return [
+    SCRYPT_PREFIX,
+    String(SCRYPT_N),
+    String(SCRYPT_R),
+    String(SCRYPT_P),
+    salt.toString('base64'),
+    derived.toString('base64'),
+  ].join('$');
+}
+
+function isScryptHash(storedHash: string): boolean {
+  return storedHash.startsWith(`${SCRYPT_PREFIX}$`);
+}
+
+function isPowerOfTwo(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 2 && (value & (value - 1)) === 0;
+}
+
+/** Verifies a password against either native scrypt or legacy bcrypt hashes. */
+export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
+  if (isScryptHash(storedHash)) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 6) return false;
+    const N = Number(parts[1]);
+    const r = Number(parts[2]);
+    const p = Number(parts[3]);
+    if (!isPowerOfTwo(N) || N > 65536 || !Number.isSafeInteger(r) || r < 1 || r > 16 || !Number.isSafeInteger(p) || p < 1 || p > 4) {
+      return false;
+    }
+    const salt = Buffer.from(parts[4] ?? '', 'base64');
+    const expected = Buffer.from(parts[5] ?? '', 'base64');
+    if (salt.length === 0 || expected.length === 0 || expected.length > 128) return false;
+    const derived = await deriveScryptKey(password, salt, expected.length, { N, r, p });
+    return derived.length === expected.length && timingSafeEqual(derived, expected);
+  }
+  if (storedHash.startsWith('$2')) {
+    return bcrypt.compare(password, storedHash);
+  }
+  return false;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -63,7 +142,8 @@ function sessionFor(user: StaffUserDocument): AccountSession {
     algorithm: 'HS256', subject: user.username, expiresIn: STAFF_TOKEN_TTL_SECONDS,
   });
   return {
-    token, tokenType: 'Bearer', expiresInSeconds: STAFF_TOKEN_TTL_SECONDS, user: profile,
+    token, tokenType: 'Bearer', expiresInSeconds: STAFF_TOKEN_TTL_SECONDS,
+    today: todayInRestaurantTimezone(), timezone: RESTAURANT_TIMEZONE, user: profile,
     ...(user.role === 'customer' ? {} : { staff: { username: user.username, role: user.role } }),
   };
 }
@@ -72,9 +152,14 @@ function sessionFor(user: StaffUserDocument): AccountSession {
 export async function loginStaff(body: unknown): Promise<AccountSession> {
   const credentials = parseLoginBody(body);
   const user = await StaffUser.findOne({ username: credentials.username }).select('+passwordHash');
-  const matches = await bcrypt.compare(credentials.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+  const storedHash = user?.passwordHash ?? DUMMY_PASSWORD_HASH;
+  const matches = await verifyPassword(credentials.password, storedHash);
   if (user === null || !matches || !isAccountRole(user.role)) {
     throw new ApiError(401, 'INVALID_CREDENTIALS', INVALID_LOGIN_MESSAGE);
+  }
+  if (!isScryptHash(storedHash)) {
+    const upgradedHash = await hashPassword(credentials.password);
+    await StaffUser.updateOne({ _id: user._id }, { $set: { passwordHash: upgradedHash } }).catch(() => undefined);
   }
   return sessionFor(user);
 }
@@ -95,7 +180,7 @@ export async function registerCustomer(body: unknown): Promise<AccountSession> {
   const phone = parseCustomerPhone({ customerPhone: body.phone });
   const email = parseOptionalEmail(body.email) ?? null;
   jwtSecret(); // Fail before writing an account if sessions cannot be issued.
-  const passwordHash = await bcrypt.hash(body.password, 10);
+  const passwordHash = await hashPassword(body.password);
   let user: StaffUserDocument;
   try {
     user = await StaffUser.create({ username, passwordHash, role: 'customer', name, phone, email });

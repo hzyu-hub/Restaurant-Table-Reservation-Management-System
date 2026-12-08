@@ -6,7 +6,7 @@ services:
     runtime: node
     plan: free
     branch: main
-    buildCommand: npm ci
+    buildCommand: npm ci && npm run build --workspace server
     startCommand: npm run start --workspace server
     healthCheckPath: /api/health
     envVars:

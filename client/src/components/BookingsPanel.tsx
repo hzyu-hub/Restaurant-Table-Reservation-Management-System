@@ -9,10 +9,11 @@ import CustomerBookings from './CustomerBookings.tsx';
 import ErrorBanner from './ErrorBanner.tsx';
 import StaffDashboard from './StaffDashboard.tsx';
 
-export default function BookingsPanel({ session, clock, onExpired }: {
+export default function BookingsPanel({ session, clock, onExpired, onReservationChanged }: {
   session: AccountSession;
   clock: ServerClock;
   onExpired: () => void;
+  onReservationChanged?: () => void;
 }) {
   const customer = session.user.role === 'customer';
   const [date, setDate] = useState(clock.today);
@@ -77,6 +78,7 @@ export default function BookingsPanel({ session, clock, onExpired }: {
         ? await cancelCustomerReservation(session.token, reference)
         : await updateReservationStatus(session.token, reference, status);
       if (!alive.current || version !== requestVersion.current) return;
+      onReservationChanged?.();
       setReservations((items) => items.map((item) => item.reference === reference ? updated : item));
     } catch (cause: unknown) {
       if (!alive.current || version !== requestVersion.current) return;

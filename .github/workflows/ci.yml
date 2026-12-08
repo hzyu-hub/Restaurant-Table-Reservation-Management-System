@@ -37,5 +37,8 @@ jobs:
         # No MONGODB_URI is needed and no secrets are configured.
         run: npm test
 
+      - name: Build server
+        run: npm run build --workspace server
+
       - name: Build client
         run: npm run build --workspace client

@@ -185,6 +185,34 @@ describe('POST /api/auth/login', () => {
     expect(response.status).toBe(400);
     expect(errorBody(response.body).error.code).toBe('INVALID_CREDENTIALS');
   });
+
+  it('includes the restaurant clock and upgrades legacy bcrypt hashes to scrypt on login', async () => {
+    await seedStaff();
+    const before = await StaffUser.findOne({ username: STAFF_USERNAME }).select('+passwordHash').lean();
+    expect(before?.passwordHash.startsWith('$2')).toBe(true);
+
+    const first = await request(createApp())
+      .post('/api/auth/login')
+      .send({ username: STAFF_USERNAME, password: STAFF_PASSWORD });
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({
+      timezone: 'America/Toronto',
+    });
+    expect((first.body as { today?: unknown }).today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    const after = await StaffUser.findOne({ username: STAFF_USERNAME }).select('+passwordHash').lean();
+    expect(after?.passwordHash.startsWith('scrypt$')).toBe(true);
+
+    const second = await request(createApp())
+      .post('/api/auth/login')
+      .send({ username: STAFF_USERNAME, password: STAFF_PASSWORD });
+    expect(second.status).toBe(200);
+
+    const wrong = await request(createApp())
+      .post('/api/auth/login')
+      .send({ username: STAFF_USERNAME, password: 'wrong-password' });
+    expect(wrong.status).toBe(401);
+  });
 });
 
 describe('GET /api/staff/reservations', () => {
