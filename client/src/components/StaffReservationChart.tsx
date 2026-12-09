@@ -41,15 +41,15 @@ function BookingBars({ buckets, period, caption, peak }: {
   caption: string;
   peak: number;
 }) {
-  const width = 480;
-  const height = 216;
-  const left = 52;
-  const right = 9;
-  const top = 35;
-  const baseline = 186;
+  const width = 640;
+  const height = 224;
+  const left = 48;
+  const right = 14;
+  const top = 34;
+  const baseline = 194;
   const plotHeight = baseline - top;
   const bucketWidth = (width - left - right) / buckets.length;
-  const barWidth = Math.min(36, bucketWidth * 0.68);
+  const barWidth = Math.min(40, bucketWidth * 0.62);
 
   // Round the tick step up to an integer with at most four intervals.
   const roughStep = Math.max(1, peak / 4);
@@ -70,7 +70,7 @@ function BookingBars({ buckets, period, caption, peak }: {
             <g key={index}>
               <line className={index === 0 ? 'booking-trend__baseline' : 'booking-trend__grid'}
                 x1={left} x2={width - right} y1={y} y2={y} />
-              <text x={left - 7} y={y} textAnchor="end" dominantBaseline="middle">
+              <text x={left - 10} y={y} textAnchor="end" dominantBaseline="middle">
                 {axisNumber.format(index * step)}
               </text>
             </g>
@@ -88,7 +88,7 @@ function BookingBars({ buckets, period, caption, peak }: {
               <rect className="booking-trend__bar" x={x - barWidth / 2} y={baseline - barHeight}
                 width={barWidth} height={barHeight} />
               {label !== null && (
-                <text x={lastHour ? width - right : x} y={baseline + 21}
+                <text x={lastHour ? width - right : x} y={baseline + 20}
                   textAnchor={lastHour ? 'end' : 'middle'}>{label}</text>
               )}
             </g>
@@ -113,7 +113,12 @@ export default function StaffReservationChart({ date, trend, loading }: {
   return (
     <section className="booking-trend" aria-labelledby={headingId}>
       <div className="booking-trend__header">
-        <h3 id={headingId}>Booking trend</h3>
+        <div className="booking-trend__title">
+          <h3 id={headingId}>Booking trend</h3>
+          {!loading && caption !== '' && (
+            <p className="booking-trend__caption">{caption}</p>
+          )}
+        </div>
         <div className="booking-trend__periods" role="group" aria-label="Booking trend period">
           {periods.map(({ key, label }) => (
             <button type="button" className="ghost-button booking-trend__period" key={key}
@@ -129,7 +134,6 @@ export default function StaffReservationChart({ date, trend, loading }: {
         </p>
       ) : (
         <>
-          <p className="booking-trend__caption">{caption}</p>
           {peak === 0 && <p className="booking-trend__message" role="status">No bookings in this period.</p>}
           <BookingBars buckets={buckets} period={period} caption={caption} peak={peak} />
         </>
