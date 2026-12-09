@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { createApp } from './app.js';
 import { connectToDatabase, disconnectFromDatabase } from './db.js';
+import { ensureDefaultTables } from './lib/tables.js';
 
 const DEFAULT_PORT = 4000;
 
@@ -18,6 +19,10 @@ async function main(): Promise<void> {
 
   await connectToDatabase(uri);
   console.log('[server] connected to MongoDB');
+  const tablesSync = await ensureDefaultTables();
+  console.log(
+    `[server] tables ready: ${tablesSync.insertedCount} inserted, ${tablesSync.totalCount} total`,
+  );
 
   const app = createApp();
   const server = app.listen(port, () => {

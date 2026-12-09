@@ -1,6 +1,6 @@
 /**
- * Seed script: 8 tables (2/2/4/4/6/8/10/10) plus one staff account.
- * Idempotent: running it twice leaves the same 8 tables and 1 staff user.
+ * Seed script: 20 tables (4x2, 4x4, 5x6, 4x8, 3x10) plus one staff account.
+ * Idempotent: running it twice leaves the same 20 tables and 1 staff user.
  *
  * Usage:
  *   MONGODB_URI="mongodb+srv://..." SEED_STAFF_PASSWORD="..." npm run seed
@@ -9,19 +9,9 @@ import 'dotenv/config';
 import { randomBytes } from 'node:crypto';
 import { connectToDatabase, disconnectFromDatabase } from '../db.js';
 import { hashPassword } from '../lib/auth.js';
+import { DEFAULT_TABLES } from '../lib/tables.js';
 import { StaffUser } from '../models/StaffUser.js';
 import { Table } from '../models/Table.js';
-
-const SEED_TABLES: readonly { label: string; capacity: number }[] = [
-  { label: 'T1', capacity: 2 },
-  { label: 'T2', capacity: 2 },
-  { label: 'T3', capacity: 4 },
-  { label: 'T4', capacity: 4 },
-  { label: 'T5', capacity: 6 },
-  { label: 'T6', capacity: 8 },
-  { label: 'T7', capacity: 10 },
-  { label: 'T8', capacity: 10 },
-];
 
 const SEED_STAFF_USERNAME = 'staff';
 
@@ -67,8 +57,9 @@ async function seed(): Promise<void> {
   await connectToDatabase(uri);
   console.log('[seed] connected to MongoDB');
 
+  await Table.createIndexes();
   // `upsert` keeps this idempotent without deleting reservation history.
-  for (const table of SEED_TABLES) {
+  for (const table of DEFAULT_TABLES) {
     await Table.updateOne(
       { label: table.label },
       { $set: { capacity: table.capacity, active: true }, $setOnInsert: { label: table.label } },
@@ -76,7 +67,7 @@ async function seed(): Promise<void> {
     );
   }
   const tableCount = await Table.countDocuments();
-  console.log(`[seed] tables ready: ${SEED_TABLES.length} upserted, ${tableCount} total`);
+  console.log(`[seed] tables ready: ${DEFAULT_TABLES.length} upserted, ${tableCount} total`);
 
   const { password, generated } = resolveStaffPassword();
   const passwordHash = await hashPassword(password);
