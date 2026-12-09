@@ -527,10 +527,6 @@ select:focus-visible {
   .booking-trend__svg { font-size: 15.5px; }
 }
 
-.booking-trend__unit {
-  font-size: 1.05em;
-  font-weight: 600;
-}
 .booking-trend__grid { stroke: var(--line); }
 .booking-trend__baseline { stroke: var(--ink-soft); }
 .booking-trend__bar { fill: var(--accent); }

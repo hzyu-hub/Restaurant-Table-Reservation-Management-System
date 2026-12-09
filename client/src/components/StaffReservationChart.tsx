@@ -42,11 +42,11 @@ function BookingBars({ buckets, period, caption, peak }: {
   peak: number;
 }) {
   const width = 640;
-  const height = 224;
+  const height = 202;
   const left = 48;
   const right = 14;
-  const top = 34;
-  const baseline = 194;
+  const top = 12;
+  const baseline = 172;
   const plotHeight = baseline - top;
   const bucketWidth = (width - left - right) / buckets.length;
   const barWidth = Math.min(40, bucketWidth * 0.62);
@@ -63,7 +63,6 @@ function BookingBars({ buckets, period, caption, peak }: {
       <svg className="booking-trend__svg" viewBox={`0 0 ${width} ${height}`} role="img"
         aria-label={`Bookings for ${caption}`}>
         <desc>{buckets.map(({ start, count }) => `${start}: ${count}`).join('; ')}</desc>
-        <text className="booking-trend__unit" x={left} y={19}>Bookings</text>
         {Array.from({ length: intervals + 1 }, (_, index) => {
           const y = baseline - index * step * scale;
           return (
