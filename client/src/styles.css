@@ -457,12 +457,22 @@ select:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.booking-trend__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.6rem;
+  min-width: 0;
 }
 
 .booking-trend__header h3 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 1.0625rem;
+  font-weight: 620;
+  letter-spacing: -0.01em;
 }
 
 .booking-trend__periods {
@@ -479,9 +489,16 @@ select:focus-visible {
 
 .booking-trend__caption,
 .booking-trend__message {
-  margin: 0.35rem 0;
   color: var(--ink-soft);
   font-size: 0.875rem;
+}
+
+.booking-trend__caption {
+  margin: 0;
+}
+
+.booking-trend__message {
+  margin: 0.35rem 0;
 }
 
 .booking-trend__plot {
@@ -492,17 +509,28 @@ select:focus-visible {
 .booking-trend__svg {
   display: block;
   width: 100%;
-  min-width: 16rem;
+  min-width: 26rem;
   fill: var(--ink-soft);
-  font-size: 14px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
-@container (max-width: 24rem) {
-  .booking-trend__svg { font-size: 18px; }
+@container (min-width: 46rem) {
+  .booking-trend__svg { font-size: 10.5px; }
 }
 
-.booking-trend__unit { font-weight: 600; }
+@container (max-width: 38rem) {
+  .booking-trend__svg { font-size: 13px; }
+}
+
+@container (max-width: 32rem) {
+  .booking-trend__svg { font-size: 15.5px; }
+}
+
+.booking-trend__unit {
+  font-size: 1.05em;
+  font-weight: 600;
+}
 .booking-trend__grid { stroke: var(--line); }
 .booking-trend__baseline { stroke: var(--ink-soft); }
 .booking-trend__bar { fill: var(--accent); }
