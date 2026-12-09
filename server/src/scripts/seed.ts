@@ -1,9 +1,9 @@
 /**
- * Seeds tables and one staff account idempotently.
- * Set NODE_ENV=development to also seed T7, a 10-seat table.
+ * Seed script: 8 tables (2/2/4/4/6/8/10/10) plus one staff account.
+ * Idempotent: running it twice leaves the same 8 tables and 1 staff user.
  *
  * Usage:
- *   MONGODB_URI="mongodb+srv://..." npm run seed
+ *   MONGODB_URI="mongodb+srv://..." SEED_STAFF_PASSWORD="..." npm run seed
  */
 import 'dotenv/config';
 import { randomBytes } from 'node:crypto';
@@ -19,6 +19,8 @@ const SEED_TABLES: readonly { label: string; capacity: number }[] = [
   { label: 'T4', capacity: 4 },
   { label: 'T5', capacity: 6 },
   { label: 'T6', capacity: 8 },
+  { label: 'T7', capacity: 10 },
+  { label: 'T8', capacity: 10 },
 ];
 
 const SEED_STAFF_USERNAME = 'staff';
@@ -65,12 +67,8 @@ async function seed(): Promise<void> {
   await connectToDatabase(uri);
   console.log('[seed] connected to MongoDB');
 
-  const tables = process.env.NODE_ENV === 'development'
-    ? [...SEED_TABLES, { label: 'T7', capacity: 10 }]
-    : SEED_TABLES;
-
   // `upsert` keeps this idempotent without deleting reservation history.
-  for (const table of tables) {
+  for (const table of SEED_TABLES) {
     await Table.updateOne(
       { label: table.label },
       { $set: { capacity: table.capacity, active: true }, $setOnInsert: { label: table.label } },
@@ -78,7 +76,7 @@ async function seed(): Promise<void> {
     );
   }
   const tableCount = await Table.countDocuments();
-  console.log(`[seed] tables ready: ${tables.length} upserted, ${tableCount} total`);
+  console.log(`[seed] tables ready: ${SEED_TABLES.length} upserted, ${tableCount} total`);
 
   const { password, generated } = resolveStaffPassword();
   const passwordHash = await hashPassword(password);
