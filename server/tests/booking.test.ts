@@ -181,12 +181,12 @@ describe('POST /api/reservations', () => {
 
     const response = await request(app)
       .post('/api/reservations').set('Authorization', staffAuthorization())
-      .send(reservationBody({ date: futureDateIso(), partySize: 12 }));
+      .send(reservationBody({ date: futureDateIso(), partySize: 13 }));
 
     expect(response.status).toBe(409);
     expect(response.body).toMatchObject({ error: { code: 'NO_TABLE_AVAILABLE' } });
     const message = (response.body as { error: { message: string } }).error.message;
-    expect(message).toContain('up to 8 guests');
+    expect(message).toContain('up to 12 guests');
     expect(message).toContain('call the restaurant');
   });
 

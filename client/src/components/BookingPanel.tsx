@@ -54,8 +54,8 @@ export default function BookingPanel({ session, clock, prefetched, onExpired }: 
   const timeZone = availability?.timezone ?? clock.timezone;
   const currentAvailability = availability?.date === date && availability.partySize === partySize ? availability : null;
   const tablesPerReservation = currentAvailability?.tablesPerReservation;
-  const supportsRequestedSeating = isCustomSize ? tablesPerReservation === 2 : tablesPerReservation !== 2;
-  const matchingSlots = supportsRequestedSeating ? currentAvailability?.slots : undefined;
+  const requiresTablePair = tablesPerReservation === 2;
+  const matchingSlots = currentAvailability?.slots;
   const selectedSlot = !loading && matchingSlots?.some((slot) => slot.available && slot.startTime === selected?.startTime)
     ? selected
     : null;
@@ -197,8 +197,8 @@ export default function BookingPanel({ session, clock, prefetched, onExpired }: 
           : !date ? <p className="slots-empty">Choose a date to see available times.</p>
           : loading ? <p className="slots-empty" role="status">Finding available times… This may take a moment.</p>
           : <SlotPicker slots={matchingSlots ?? []} timeZone={timeZone} selectedStartTime={selectedSlot?.startTime ?? null}
-            emptyMessage={isCustomSize && currentAvailability !== null ? NO_TABLE_PAIR : undefined}
-            requiresTablePair={isCustomSize}
+            emptyMessage={requiresTablePair && currentAvailability !== null ? NO_TABLE_PAIR : undefined}
+            requiresTablePair={requiresTablePair}
             disabled={submitting} onSelect={(slot) => { setSelected(slot); setError(null); }} />}
         {!loading && date && partySize !== null && error !== null && <button type="button" className="ghost-button"
           onClick={() => { prefetched?.invalidate(); resetSelection(); setRefresh((value) => value + 1); }}>Try again</button>}

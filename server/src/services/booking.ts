@@ -138,54 +138,88 @@ function resolveRequestedWindow(date: string, time: string): {
   };
 }
 
-const LARGE_PARTY_PRIMARY_CAPACITY = 10;
-const EXACT_PAIR_PARTY_SIZE = 12;
-
 type SeatingTable = { _id: mongoose.Types.ObjectId; label: string; capacity: number };
 
-async function findSeatingTables(partySize: number) {
-  const paired = partySize > LARGE_PARTY_PRIMARY_CAPACITY;
-  const exactPair = partySize === EXACT_PAIR_PARTY_SIZE;
-  const minimumCapacity = paired ? partySize - LARGE_PARTY_PRIMARY_CAPACITY : partySize;
-  const capacity = exactPair
-    ? { $in: [LARGE_PARTY_PRIMARY_CAPACITY, minimumCapacity] }
-    : { $gte: minimumCapacity };
-  const tables = await Table.find({ active: true, capacity })
+async function findSeatingTables(): Promise<SeatingTable[]> {
+  return Table.find({ active: true })
     .sort({ capacity: 1, label: 1, _id: 1 })
     .lean();
-  return { tables, paired, exactPair };
 }
 
-/** Counts disjoint bookings among the eligible tables that are free. */
-function countBookings(tables: SeatingTable[], paired: boolean, exactPair: boolean): number {
-  if (!paired) return tables.length;
-
-  const primaries = tables.filter(({ capacity }) => capacity === LARGE_PARTY_PRIMARY_CAPACITY).length;
-  const otherSecondaries = tables.length - primaries;
-  const mixedPairs = Math.min(primaries, otherSecondaries);
-  // Any remaining 10-seaters can pair with one another, except for 12 guests.
-  return exactPair ? mixedPairs : mixedPairs + Math.floor((primaries - mixedPairs) / 2);
+/** Returns whether the sorted active inventory can seat `partySize` in 1 or 2 tables. */
+function hasEligibleArrangement(tables: readonly SeatingTable[], partySize: number): boolean {
+  if (tables.length === 0) return false;
+  const largest = tables[tables.length - 1].capacity;
+  if (largest >= partySize) return true;
+  if (tables.length < 2) return false;
+  return largest + tables[tables.length - 2].capacity >= partySize;
 }
 
-function* seatingCandidates(
-  tables: SeatingTable[],
-  paired: boolean,
-  exactPair: boolean,
-): Generator<[SeatingTable, SeatingTable?]> {
-  if (!paired) {
-    for (const table of tables) yield [table];
-    return;
+/** Counts the maximum disjoint 1-table or 2-table bookings among free sorted tables. */
+function countBookings(tables: readonly SeatingTable[], partySize: number): number {
+  let singles = 0;
+  const smalls: SeatingTable[] = [];
+  for (const table of tables) {
+    if (table.capacity >= partySize) {
+      singles += 1;
+    } else {
+      smalls.push(table);
+    }
   }
 
-  const primaries = tables.filter(({ capacity }) => capacity === LARGE_PARTY_PRIMARY_CAPACITY);
-  // Try the secondary tables in best-fit order. For two 10-seaters, yield
-  // each physical pair once, with the earlier table as primary.
-  for (const secondary of tables) {
-    if (exactPair && secondary.capacity === LARGE_PARTY_PRIMARY_CAPACITY) continue;
-    for (const primary of primaries) {
-      if (primary === secondary) break;
-      yield [primary, secondary];
+  let left = 0;
+  let right = smalls.length - 1;
+  let pairs = 0;
+  while (left < right) {
+    if (smalls[left].capacity + smalls[right].capacity >= partySize) {
+      pairs += 1;
+      left += 1;
+      right -= 1;
+    } else {
+      left += 1;
     }
+  }
+  return singles + pairs;
+}
+
+/** Yields single-table best fits first, then 2-table pairs by least waste and largest primary. */
+function* seatingCandidates(
+  tables: readonly SeatingTable[],
+  partySize: number,
+): Generator<[SeatingTable, SeatingTable?]> {
+  const smalls: SeatingTable[] = [];
+  for (const table of tables) {
+    if (table.capacity >= partySize) {
+      yield [table];
+    } else {
+      smalls.push(table);
+    }
+  }
+
+  const pairs: [SeatingTable, SeatingTable][] = [];
+  for (let i = 0; i < smalls.length; i += 1) {
+    for (let j = i + 1; j < smalls.length; j += 1) {
+      if (smalls[i].capacity + smalls[j].capacity < partySize) continue;
+      // Put the larger table first; on equal capacity keep the earlier label first.
+      const pair: [SeatingTable, SeatingTable] = smalls[i].capacity === smalls[j].capacity
+        ? [smalls[i], smalls[j]]
+        : [smalls[j], smalls[i]];
+      pairs.push(pair);
+    }
+  }
+
+  pairs.sort((a, b) => {
+    const sumDiff = (a[0].capacity + a[1].capacity) - (b[0].capacity + b[1].capacity);
+    if (sumDiff !== 0) return sumDiff;
+    const primaryDiff = b[0].capacity - a[0].capacity;
+    if (primaryDiff !== 0) return primaryDiff;
+    const primaryLabel = a[0].label.localeCompare(b[0].label);
+    if (primaryLabel !== 0) return primaryLabel;
+    return a[1].label.localeCompare(b[1].label);
+  });
+
+  for (const pair of pairs) {
+    yield pair;
   }
 }
 
@@ -199,10 +233,10 @@ export async function getAvailability(
   date: string,
   partySize: number,
 ): Promise<AvailabilityResult> {
-  const { tables, paired, exactPair } = await findSeatingTables(partySize);
+  const tables = await findSeatingTables();
+  const requiresPair = !tables.some((table) => table.capacity >= partySize);
   const candidateIds = tables.map((table) => table._id);
   const probeInstants = occupancyProbeInstants(date);
-
   // Every slot row that could block any booking of this day sits inside the
   // 11:00..21:30 probe grid.
   const occupiedByTable = new Map<string, Set<number>>();
@@ -233,8 +267,7 @@ export async function getAvailability(
       : countBookings(tables.filter((table) => {
           const occupied = occupiedByTable.get(String(table._id));
           return !windowInstants.some((instant) => occupied?.has(instant.getTime()));
-        }), paired, exactPair);
-
+        }), partySize);
     return {
       startTime: toIsoString(startTime),
       endTime: toIsoString(endTime),
@@ -249,25 +282,27 @@ export async function getAvailability(
     timezone: RESTAURANT_TIMEZONE,
     today: todayInRestaurantTimezone(),
     durationMinutes: BOOKING_DURATION_MINUTES,
-    ...(paired ? { tablesPerReservation: 2 } : {}),
+    ...(requiresPair ? { tablesPerReservation: 2 as const } : {}),
     slots,
   };
 }
 
 /** Builds the inventory-level error when no valid seating arrangement exists. */
 async function describeNoTableAvailable(partySize: number): Promise<string> {
-  const largest = await Table.findOne({ active: true })
+  const topTwo = await Table.find({ active: true })
     .sort({ capacity: -1 })
+    .limit(2)
     .select({ capacity: 1 })
     .lean();
 
-  if (largest === null) {
+  if (topTwo.length === 0) {
     return 'Online booking is unavailable right now. Please call the restaurant.';
   }
 
-  if (largest.capacity < LARGE_PARTY_PRIMARY_CAPACITY && partySize > largest.capacity) {
+  const maxSeatable = topTwo.reduce((sum, table) => sum + table.capacity, 0);
+  if (partySize > maxSeatable) {
     return (
-      `Online booking seats up to ${largest.capacity} guests. ` +
+      `Online booking seats up to ${maxSeatable} guests. ` +
       'For a larger party, please call the restaurant.'
     );
   }
@@ -301,13 +336,26 @@ export async function createReservation(
     );
   }
 
-  const { tables, paired, exactPair } = await findSeatingTables(input.partySize);
+  const tables = await findSeatingTables();
+  if (!hasEligibleArrangement(tables, input.partySize)) {
+    throw ApiError.conflict('NO_TABLE_AVAILABLE', await describeNoTableAvailable(input.partySize));
+  }
+
+  // Non-authoritative hint to skip already-occupied tables on larger inventories;
+  // the unique `{tableId, slotStart}` index still arbitrates concurrent writes.
+  const occupiedRows = await findOccupiedSlots(
+    tables.map((table) => table._id),
+    slotInstants[0],
+    slotInstants[slotInstants.length - 1],
+  );
+  const occupiedIds = new Set(occupiedRows.map((row) => row.tableId));
+  const freeTables = tables.filter((table) => !occupiedIds.has(String(table._id)));
 
   const reservationId = new mongoose.Types.ObjectId();
   let attempts = 0;
   let hitAttemptCap = false;
 
-  for (const [primary, secondary] of seatingCandidates(tables, paired, exactPair)) {
+  for (const [primary, secondary] of seatingCandidates(freeTables, input.partySize)) {
     const additionalTableIds = secondary ? [secondary._id] : undefined;
     if (attempts >= MAX_CANDIDATE_ATTEMPTS) {
       // The cap, not the candidate list, is what stopped us.
@@ -363,9 +411,6 @@ export async function createReservation(
     }
   }
 
-  if (attempts === 0) {
-    throw ApiError.conflict('NO_TABLE_AVAILABLE', await describeNoTableAvailable(input.partySize));
-  }
 
   if (hitAttemptCap) {
     throw new ApiError(
